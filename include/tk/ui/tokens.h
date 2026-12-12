@@ -23,6 +23,9 @@ struct Brand
     /// Whether errors move to magenta so they never look like the brand. Unset: decided from
     /// the brand's hue (within 30 degrees of the danger red).
     std::optional<bool> redBrand;
+    /// The fill of main buttons and of what is on, when the mood's own is not the app's colour: a
+    /// red that must stay red in Stage, say. Unset: worked out like the rest.
+    std::optional<QColor> fill = std::nullopt;
 };
 
 struct AccentFamily

@@ -135,6 +135,12 @@ public:
         update();
     }
 
+    void setPicture(const QIcon& picture)
+    {
+        m_picture = picture;
+        update();
+    }
+
     [[nodiscard]] QSize sizeHint() const override { return {scaled(40), scaled(4 + 28 + 18)}; }
     [[nodiscard]] QSize minimumSizeHint() const override { return sizeHint(); }
 
@@ -146,10 +152,14 @@ protected:
         const int tile = scaled(28);
         const int x = m_folded ? scaled(6) : scaled(10);
         const QRectF box(x, scaled(4), tile, tile);
-        paint::fillRounded(&p, box, radius::control, t.accentStrong);
-        const int icon = size::icon();
-        p.drawPixmap(QPointF(box.center().x() - (icon / 2.0), box.center().y() - (icon / 2.0)),
-                     icons::pixmap(m_mark, t.accentText, icon, devicePixelRatioF()));
+        if (!m_picture.isNull()) {
+            m_picture.paint(&p, box.toRect());
+        } else {
+            paint::fillRounded(&p, box, radius::control, t.accentStrong);
+            const int icon = size::icon();
+            p.drawPixmap(QPointF(box.center().x() - (icon / 2.0), box.center().y() - (icon / 2.0)),
+                         icons::pixmap(m_mark, t.accentText, icon, devicePixelRatioF()));
+        }
         if (m_folded) {
             return;
         }
@@ -163,6 +173,7 @@ protected:
 private:
     QString m_name;
     QString m_mark;
+    QIcon m_picture;
     bool m_folded = false;
 };
 
@@ -205,6 +216,11 @@ Rail::Rail(const QString& appName, const QString& markIcon, QWidget* parent)
 }
 
 Rail::~Rail() = default;
+
+void Rail::setPicture(const QIcon& picture)
+{
+    static_cast<RailBrand*>(m_brand)->setPicture(picture);
+}
 
 QAbstractButton* Rail::addPlace(const QString& icon, const QString& name)
 {

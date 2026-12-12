@@ -287,6 +287,22 @@ private Q_SLOTS:
         tall->finish(false);
     }
 
+    // In a low window the pages get shorter, so there is one scroll bar and not one inside another.
+    void settingsPagesGiveWayInALowWindow()
+    {
+        const QSize usual = m_window->size();
+        SettingsSheet* sheet = settings();
+        sheet->setPagesHeightPx(700);
+        m_window->resize(usual.width(), scaled(560));
+        sheet->open(m_window);
+        QTRY_VERIFY(sheet->height() > 0 && sheet->height() <= m_window->height());
+        QTRY_VERIFY2(!scrolls(sheet), "the pages must give way, not the sheet");
+        m_window->resize(usual.width(), scaled(1000));
+        QTRY_VERIFY(sheet->height() > scaled(700));
+        sheet->finish(false);
+        m_window->resize(usual);
+    }
+
     void settingsFitsAndSaysChangesAreSaved()
     {
         SettingsSheet* sheet = settings();
@@ -463,6 +479,23 @@ private Q_SLOTS:
         sheet->finish(false);
     }
 
+    void theAppsOwnIconFillsItsMark()
+    {
+        QPixmap own(64, 64);
+        own.fill(Qt::red);
+        QWidget* mark = brandMark(u"Invoice Desk"_s, QIcon(own), m_window);
+        auto* tile = mark->findChild<IconTile*>();
+        QVERIFY(tile != nullptr);
+        QCOMPARE(tile->width(), scaled(28));
+        const QImage shown = tile->grab().toImage();
+        QCOMPARE(shown.pixelColor(shown.width() / 2, shown.height() / 2), QColor(Qt::red));
+        QCOMPARE(shown.pixelColor(2, shown.height() / 2), QColor(Qt::red));
+        tile->setPicture({}); // the icon on the app's colour again
+        const QImage plain = tile->grab().toImage();
+        QCOMPARE(plain.pixelColor(2, plain.height() / 2).rgb(), tokens().accentStrong.rgb());
+        delete mark;
+    }
+
     void aboutLinksToTheWholeListWithTheAppsOwnIcons()
     {
         AboutInfo info;
@@ -625,6 +658,8 @@ private Q_SLOTS:
         QTRY_VERIFY(sheet->searchField()->hasFocus());
         QCOMPARE(sheet->shownRows(), 3);
         const int tall = sheet->height();
+        const QWidget* list = sheet->findChild<QWidget*>(u"shortcutList"_s);
+        QTRY_COMPARE(list->parentWidget()->height(), list->height());
         const auto shownLabels = [sheet] {
             QStringList out;
             const auto labels = sheet->findChildren<QLabel*>();

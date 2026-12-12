@@ -118,6 +118,18 @@ private Q_SLOTS:
         QCOMPARE(hex(tokensFor(forced, Mood::Refined, false).danger), u"#A3196F"_s);
     }
 
+    void anAppCanKeepItsOwnFill()
+    {
+        const Brand brand{QColor(0xD01F36), QColor(0xFF6670), true, QColor(0xE0243B)};
+        for (const bool dark : {false, true}) {
+            const Tokens t = tokensFor(brand, Mood::Stage, dark);
+            QCOMPARE(hex(t.accentStrong), u"#E0243B"_s);
+            QCOMPARE(hex(t.accentText), u"#FFFFFF"_s);
+            QVERIFY(contrast(t.accentText, t.accentHover) >= 4.5);
+            QVERIFY(contrast(t.accentText, t.accentPressed) >= 4.5);
+        }
+    }
+
     void aBrandWithoutADarkVariantStillPasses()
     {
         for (const QRgb rgb : {0x0F7F5Fu, 0xD32F2Fu, 0x1C71D8u, 0xB86E12u, 0x2747C9u, 0x111111u, 0xF2F2F2u, 0xFFD400u}) {

@@ -4,6 +4,7 @@
 #include "tk/ui/style.h"
 
 #include <QFrame>
+#include <QIcon>
 #include <QKeySequence>
 #include <QList>
 #include <QString>
@@ -40,18 +41,23 @@ public:
 
     void setIcon(const QString& icon);
     [[nodiscard]] QString icon() const { return m_icon; }
+    /// Draws `picture` as the whole tile, such as the app's own icon; a null one gives the icon back.
+    void setPicture(const QIcon& picture);
 
 protected:
     void paintEvent(QPaintEvent* event) override;
 
 private:
     QString m_icon;
+    QIcon m_picture;
     bool m_brand;
 };
 
 /// The app's mark and its name, as at the top of the rail: for an app without a rail, at the
 /// left end of its toolbar.
 QWidget* brandMark(const QString& appName, const QString& markIcon, QWidget* parent = nullptr);
+/// The same with the app's own icon as it is, for an app whose icon is a full picture.
+QWidget* brandMark(const QString& appName, const QIcon& picture, QWidget* parent = nullptr);
 
 /// A part of a window in the panel colour, beside the page colour: the side of a split view,
 /// the content beside a tool's options. `edges` draws a hairline along those sides.
@@ -259,6 +265,8 @@ public:
     Rail(const QString& appName, const QString& markIcon, QWidget* parent = nullptr);
     ~Rail() override;
 
+    /// The app's own icon in place of the mark, for an app whose icon is a full picture.
+    void setPicture(const QIcon& picture);
     /// A place, opened with Ctrl+1 to Ctrl+9 in the order they are added.
     QAbstractButton* addPlace(const QString& icon, const QString& name);
     /// Something that is not a place: Settings, More (the main menu).

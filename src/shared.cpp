@@ -46,11 +46,18 @@ public:
         setAttribute(Qt::WA_TransparentForMouseEvents);
     }
 
+    /// Draws `picture` as the whole tile, when there is one.
+    void setPicture(const QIcon& picture) { m_picture = picture; }
+
 protected:
     void paintEvent(QPaintEvent* /*event*/) override
     {
         const Tokens& t = tokens();
         QPainter p(this);
+        if (!m_picture.isNull()) {
+            m_picture.paint(&p, rect());
+            return;
+        }
         paint::fillRounded(&p, QRectF(rect()), m_brand ? radius::card() : radius::control,
                            m_brand ? t.accentStrong : t.fill);
         const int side = m_brand ? size::iconLarge() : size::icon();
@@ -61,6 +68,7 @@ protected:
 
 private:
     QString m_icon;
+    QIcon m_picture;
     bool m_brand;
 };
 
@@ -297,12 +305,12 @@ SettingsSheet::SettingsSheet(QWidget* parent)
     body()->addWidget(hairline());
     auto* panes = new QWidget;
     m_panesBox = panes;
-    panes->setFixedHeight(scaled(346));
+    panes->setFixedHeight(scaled(m_pagesPx));
     auto* across = new QHBoxLayout(panes);
     across->setContentsMargins(0, 0, 0, 0);
     across->setSpacing(0);
     auto* side = new Surface(Surface::Kind::SheetSide, panes);
-    side->setFixedWidth(scaled(190));
+    side->setFixedWidth(scaled(202));
     m_list = listColumn(side);
     m_list->setContentsMargins(pad::list(), gap::items(), pad::list(), gap::items());
     m_list->addStretch(1);
@@ -421,7 +429,16 @@ SettingsPage* SettingsSheet::addAppearancePage()
 
 void SettingsSheet::setPagesHeightPx(int px)
 {
+    m_pagesPx = px;
     m_panesBox->setFixedHeight(scaled(px));
+}
+
+void SettingsSheet::fitInto(int wanted, int room)
+{
+    const int full = scaled(m_pagesPx);
+    const int rest = wanted - m_panesBox->minimumHeight();
+    const int least = std::min(m_list->sizeHint().height(), full);
+    m_panesBox->setFixedHeight(std::clamp(room - rest, least, full));
 }
 
 int SettingsSheet::currentPage() const
@@ -566,7 +583,9 @@ AboutSheet::AboutSheet(const AboutInfo& info, QWidget* parent)
     auto* head = new QHBoxLayout;
     inset(head);
     head->setSpacing(gap::groups());
-    head->addWidget(new Tile(info.mark, 56, true, this));
+    auto* mark = new Tile(info.mark, 56, true, this);
+    mark->setPicture(info.picture);
+    head->addWidget(mark);
     auto* names = new QVBoxLayout;
     names->setSpacing(0);
     names->addWidget(label(info.appName, Role::Heading, Tone::Text, this));
@@ -867,12 +886,13 @@ ShortcutSheet::ShortcutSheet(const QList<ShortcutGroup>& groups, const QString& 
     m_search->setParent(this);
     m_search->setFixedWidth(scaled(170));
     titleRow()->insertWidget(titleRow()->count() - 1, m_search);
+    m_list->setObjectName(u"shortcutList"_s);
     new QVBoxLayout(m_list);
     m_list->layout()->setContentsMargins(0, 0, 0, 0);
     QPushButton* clear = button(tr("Clear the search"), Kind::Default, Size::Default, {}, m_none);
     connect(clear, &QPushButton::clicked, m_search, &QLineEdit::clear);
     m_none->addAction(clear);
-    // A steady height, so the sheet does not jump while the search narrows the list.
+    // Keeps the height of the whole list, so the sheet does not jump while the search narrows it.
     auto* area = new QWidget(this);
     auto* stack = new QVBoxLayout(area);
     stack->setContentsMargins(0, 0, 0, 0);
@@ -884,11 +904,21 @@ ShortcutSheet::ShortcutSheet(const QList<ShortcutGroup>& groups, const QString& 
     setCloseFoot();
     connect(m_search, &QLineEdit::textChanged, this, &ShortcutSheet::refresh);
     refresh();
-    area->setMinimumHeight(m_list->sizeHint().height());
+    m_area = area;
+    m_list->installEventFilter(this);
     m_search->setFocus();
 }
 
 ShortcutSheet::~ShortcutSheet() = default;
+
+bool ShortcutSheet::eventFilter(QObject* watched, QEvent* event)
+{
+    // The names wrap, so the height of the whole list is only known at the width it is given.
+    if (watched == m_list && event->type() == QEvent::Resize && m_search->text().isEmpty()) {
+        m_area->setMinimumHeight(m_list->heightForWidth(m_list->width()));
+    }
+    return Sheet::eventFilter(watched, event);
+}
 
 void ShortcutSheet::search(const QString& text)
 {

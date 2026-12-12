@@ -116,6 +116,9 @@ protected:
     void keyPressEvent(QKeyEvent* event) override;
     bool event(QEvent* event) override;
     bool eventFilter(QObject* watched, QEvent* event) override;
+    /// Called before the sheet takes its place: it wants `wanted` px of height and the window has
+    /// `room`. A sheet with a part that scrolls by itself makes that part shorter here.
+    virtual void fitInto(int wanted, int room);
 
 private:
     void ensureFoot();

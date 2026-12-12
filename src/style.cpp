@@ -591,6 +591,7 @@ QLabel[tone="success"] { color: {{success}}; }
 QLabel[tone="warning"] { color: {{warning}}; }
 QLabel[tone="danger"] { color: {{danger}}; }
 QLabel[tone="info"] { color: {{info}}; }
+QLabel[tone="white"] { color: #ffffff; }
 QLabel:disabled { color: {{faint}}; }
 QFrame#hairline { background: {{border}}; border: 0; }
 

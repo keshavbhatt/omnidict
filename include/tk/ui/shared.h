@@ -105,6 +105,10 @@ public:
 Q_SIGNALS:
     void currentPageChanged(int index);
 
+protected:
+    /// The pages scroll by themselves, so they give way before the whole sheet has to scroll.
+    void fitInto(int wanted, int room) override;
+
 private:
     struct Entry
     {
@@ -120,6 +124,7 @@ private:
     EmptyState* m_none;
     QScrollArea* m_scroll;
     QWidget* m_panesBox = nullptr;
+    int m_pagesPx = 346;
     QList<Entry> m_pages;
     int m_current = -1;
 };
@@ -198,6 +203,9 @@ struct AboutInfo
     QString appName;
     QString version;
     QString mark; ///< the app's icon, as in its rail
+    /// The app's own icon drawn as it is, in place of `mark` on the app's colour: for an icon that
+    /// is a full picture already.
+    QIcon picture{};
     /// What the Copy button beside the version puts on the clipboard: version, packaging and
     /// platform, for a problem report.
     QString versionDetails;
@@ -319,12 +327,16 @@ public:
     /// How many shortcuts the search leaves.
     [[nodiscard]] int shownRows() const { return m_shown; }
 
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override;
+
 private:
     void refresh();
 
     QList<ShortcutGroup> m_groups;
     QLineEdit* m_search;
     QWidget* m_list;
+    QWidget* m_area = nullptr;
     EmptyState* m_none;
     int m_shown = 0;
 };

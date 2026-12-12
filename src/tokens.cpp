@@ -181,6 +181,10 @@ AccentFamily deriveAccent(const Brand& brand, bool dark, Mood mood)
         f.accentStrong = dark ? f.accent : (brand.brandOnDark ? *brand.brandOnDark : mix(brand.brand, kWhite, 0.3));
         f.accentText = kInk;
     }
+    if (brand.fill) {
+        f.accentStrong = *brand.fill;
+        f.accentText = contrast(kWhite, f.accentStrong) >= kTextTarget ? kWhite : kInk;
+    }
     // The sums above hold for the app colours in use. A colour they do not hold for (nearly
     // black or nearly white, given without a dark variant) is moved until it can be read.
     if (contrast(f.accentText, f.accentStrong) < kTextTarget) {

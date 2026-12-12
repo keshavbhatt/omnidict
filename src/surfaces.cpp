@@ -43,10 +43,20 @@ void IconTile::setIcon(const QString& icon)
     update();
 }
 
+void IconTile::setPicture(const QIcon& picture)
+{
+    m_picture = picture;
+    update();
+}
+
 void IconTile::paintEvent(QPaintEvent* /*event*/)
 {
     const Tokens& t = tokens();
     QPainter p(this);
+    if (!m_picture.isNull()) {
+        m_picture.paint(&p, rect());
+        return;
+    }
     const bool large = width() >= scaled(48);
     paint::fillRounded(&p, QRectF(rect()), large ? radius::card() : radius::control, m_brand ? t.accentStrong : t.fill);
     const int side = large ? size::iconLarge() : size::icon();
@@ -84,17 +94,33 @@ void Pane::paintEvent(QPaintEvent* /*event*/)
     }
 }
 
-QWidget* brandMark(const QString& appName, const QString& markIcon, QWidget* parent)
+namespace {
+
+QWidget* markAndName(const QString& appName, IconTile* tile, QWidget* parent)
 {
     auto* mark = new QWidget(parent);
     auto* row = new QHBoxLayout(mark);
     row->setContentsMargins(0, 0, 0, 0);
     row->setSpacing(gap::items());
-    row->addWidget(new IconTile(markIcon, 28, true, mark));
+    row->addWidget(tile);
     QLabel* name = label(appName, Role::Heading, Tone::Text, mark);
     row->addWidget(name);
     mark->setAccessibleName(appName);
     return mark;
+}
+
+} // namespace
+
+QWidget* brandMark(const QString& appName, const QString& markIcon, QWidget* parent)
+{
+    return markAndName(appName, new IconTile(markIcon, 28, true), parent);
+}
+
+QWidget* brandMark(const QString& appName, const QIcon& picture, QWidget* parent)
+{
+    auto* tile = new IconTile({}, 28, true);
+    tile->setPicture(picture);
+    return markAndName(appName, tile, parent);
 }
 
 Card::Card(QWidget* parent)

@@ -87,6 +87,8 @@ QLineEdit* searchField(const QString& placeholder, const QKeySequence& key = {},
 /// Draws a drop-down's open list as a menu: rounded, rows with room, the current choice ticked,
 /// every choice whole, wider than the box if it must be.
 void styleComboPopup(QComboBox* combo);
+/// The quiet Pro mark after a choice of the open list, for one that needs a paid plan.
+void setProMark(QComboBox* list, int index, bool shown);
 /// Lets `list` be narrower than its longest choice (shown whole when the list opens), with the
 /// current choice in a tooltip: for lists in a side panel of fixed width.
 void fitToPanel(QComboBox* list);

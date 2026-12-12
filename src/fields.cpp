@@ -396,6 +396,8 @@ QLineEdit* searchField(const QString& placeholder, const QKeySequence& key, QWid
 
 namespace {
 
+constexpr int kProMarkRole = Qt::UserRole + 4300;
+
 class ComboDelegate : public QStyledItemDelegate
 {
 public:
@@ -417,8 +419,11 @@ public:
             return {0, 1 + (2 * gap::small())};
         }
         const QFontMetrics fm(ui::font(Role::BodyStrong));
-        const int width = (2 * pad::row()) + size::icon() + gap::items() +
-                          fm.horizontalAdvance(index.data(Qt::DisplayRole).toString());
+        int width = (2 * pad::row()) + size::icon() + gap::items() +
+                    fm.horizontalAdvance(index.data(Qt::DisplayRole).toString());
+        if (index.data(kProMarkRole).toBool()) {
+            width += gap::related() + paint::proSize().width();
+        }
         return {width, size::control() + gap::tight()};
     }
 
@@ -449,6 +454,12 @@ public:
         painter->setPen(enabled ? t.text : t.faint);
         painter->drawText(QRect(left, row.top(), row.right() + 1 - pad::row() - left, row.height()),
                           Qt::AlignVCenter | Qt::AlignLeft | Qt::TextSingleLine, index.data(Qt::DisplayRole).toString());
+        if (index.data(kProMarkRole).toBool()) {
+            const QSize mark = paint::proSize();
+            const int after = left + painter->fontMetrics().horizontalAdvance(index.data(Qt::DisplayRole).toString());
+            paint::proMark(painter, QRectF(after + gap::related(), row.center().y() + 1 - (mark.height() / 2.0), mark.width(),
+                                           mark.height()));
+        }
         painter->restore();
     }
 
@@ -575,6 +586,11 @@ void styleComboPopup(QComboBox* combo)
     if (popup != nullptr && popup != combo->window()) {
         new ListPopup(combo, popup);
     }
+}
+
+void setProMark(QComboBox* list, int index, bool shown)
+{
+    list->setItemData(index, shown, kProMarkRole);
 }
 
 void fitToPanel(QComboBox* list)

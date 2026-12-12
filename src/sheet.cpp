@@ -383,6 +383,10 @@ QSize Sheet::minimumSizeHint() const
     return sizeHint();
 }
 
+void Sheet::fitInto(int /*wanted*/, int /*room*/)
+{
+}
+
 void Sheet::place()
 {
     QWidget* scrim = m_scrim.data();
@@ -394,8 +398,9 @@ void Sheet::place()
         updateGeometry();
         return;
     }
-    QSize s = sizeHint();
     const int room = scrim->height() - (2 * pad::page());
+    fitInto(sizeHint().height(), room);
+    QSize s = sizeHint();
     m_scroll->setVerticalScrollBarPolicy(s.height() > room ? Qt::ScrollBarAsNeeded : Qt::ScrollBarAlwaysOff);
     s.setHeight(std::min(s.height(), room));
     setGeometry((scrim->width() - s.width()) / 2, (scrim->height() - s.height()) / 2, s.width(), s.height());
