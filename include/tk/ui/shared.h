@@ -124,6 +124,7 @@ private:
     EmptyState* m_none;
     QScrollArea* m_scroll;
     QWidget* m_panesBox = nullptr;
+    QWidget* m_side = nullptr;
     int m_pagesPx = 346;
     QList<Entry> m_pages;
     int m_current = -1;

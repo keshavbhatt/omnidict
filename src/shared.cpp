@@ -33,6 +33,9 @@ namespace tk::ui {
 
 namespace {
 
+/// The list of pages at the side of Settings.
+constexpr int kSideWidth = 202;
+
 // A square in a quiet fill or the app's colour, with an icon in its middle.
 class Tile : public QWidget
 {
@@ -310,7 +313,8 @@ SettingsSheet::SettingsSheet(QWidget* parent)
     across->setContentsMargins(0, 0, 0, 0);
     across->setSpacing(0);
     auto* side = new Surface(Surface::Kind::SheetSide, panes);
-    side->setFixedWidth(scaled(202));
+    m_side = side;
+    side->setFixedWidth(scaled(kSideWidth));
     m_list = listColumn(side);
     m_list->setContentsMargins(pad::list(), gap::items(), pad::list(), gap::items());
     m_list->addStretch(1);
@@ -435,6 +439,16 @@ void SettingsSheet::setPagesHeightPx(int px)
 
 void SettingsSheet::fitInto(int wanted, int room)
 {
+    // In a narrow window the list takes what its names need, and the page gets the rest.
+    const int side = scaled(kSideWidth);
+    const bool narrow = sizeHint().width() < size::sheetLarge();
+    int names = 0;
+    const QFontMetrics chosen(ui::font(Role::BodyStrong));
+    for (const Entry& entry : std::as_const(m_pages)) {
+        names = std::max(names, chosen.horizontalAdvance(entry.row->title()));
+    }
+    const int around = 2 * (pad::list() + pad::row()) + size::icon() + gap::items() + gap::small();
+    m_side->setFixedWidth(narrow ? std::min(side, names + around) : side);
     const int full = scaled(m_pagesPx);
     const int rest = wanted - m_panesBox->minimumHeight();
     const int least = std::min(m_list->sizeHint().height(), full);

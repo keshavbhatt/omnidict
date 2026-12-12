@@ -14,6 +14,7 @@
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QScrollBar>
 #include <QTimer>
 #include <QToolButton>
 #include <QVBoxLayout>
@@ -366,14 +367,20 @@ void Sheet::setWidthPx(int px)
 QSize Sheet::sizeHint() const
 {
     int width = m_widthPx > 0 ? scaled(m_widthPx) : widthOf(m_width);
-    // Never narrower than its foot: a long way out ("Convert the first file and leave the rest") beside Cancel
-    // and the main button widens the sheet rather than being cut.
-    if (m_foot != nullptr) {
-        const QMargins around = m_column->contentsMargins() + contentsMargins();
-        width = std::max(width, m_foot->minimumSizeHint().width() + around.left() + around.right() + (2 * frameWidth()));
-    }
+    // Never narrower than its content or its foot: a row of buttons in a wide font, or a long way out
+    // ("Convert the first file and leave the rest") beside Cancel and the main button, widens the sheet
+    // rather than being cut.
+    const int foot = m_foot != nullptr ? m_foot->minimumSizeHint().width() : 0;
+    const QMargins around = m_column->contentsMargins() + contentsMargins();
+    // With room for the scroll bar a low window brings.
+    const int content = m_content->layout()->minimumSize().width() + m_scroll->verticalScrollBar()->sizeHint().width();
+    const int needed = std::max(foot, content) + around.left() + around.right() + (2 * frameWidth());
+    width = std::max(width, needed);
     if (const QWidget* scrim = m_scrim.data(); scrim != nullptr) {
-        width = std::min(width, scrim->width() - (2 * pad::page()));
+        // In a narrow window it comes closer to the sides, but only as far as it has to.
+        const int usual = scrim->width() - (2 * pad::page());
+        const int most = scrim->width() - (2 * gap::related());
+        width = std::min(width, std::max(usual, std::min(needed, most)));
     }
     return {width, heightFor(width)};
 }

@@ -85,6 +85,29 @@ private Q_SLOTS:
         QVERIFY(QTest::qWaitForWindowExposed(m_window));
     }
 
+    void settingsKeepsItsPageNamesInANarrowWindow()
+    {
+        QWidget window;
+        window.resize(600, 560);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        auto* sheet = new SettingsSheet;
+        sheet->addPage(u"settings"_s, u"General"_s);
+        sheet->addPage(u"search"_s, u"Quick lookup"_s);
+        sheet->addAppearancePage();
+        sheet->open(&window);
+        for (int page = 0; page < 3; ++page) {
+            sheet->setCurrentPage(page);
+            QTest::qWait(50);
+            const auto rows = sheet->findChildren<ListRow*>();
+            QVERIFY(!rows.isEmpty());
+            for (const ListRow* row : rows) {
+                const ElidedLabel* name = row->titleLabel();
+                QVERIFY2(name->width() >= name->fontMetrics().horizontalAdvance(row->title()), qPrintable(row->title()));
+            }
+        }
+    }
+
     void cleanupTestCase() { delete m_window; }
 
     // A sheet opened right after another closed, before the closed one is deleted, opens; a
