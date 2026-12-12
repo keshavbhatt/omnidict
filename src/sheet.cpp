@@ -574,10 +574,19 @@ void Sheet::keyPressEvent(QKeyEvent* event)
         requestClose();
         return;
     }
-    if ((event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) && m_primary != nullptr &&
-        m_primary->isEnabled() && !m_destructive) {
-        m_primary->click();
-        return;
+    if (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) {
+        // A button with the focus is the one meant, whatever the sheet's own answer is.
+        auto* focused = qobject_cast<QAbstractButton*>(QApplication::focusWidget());
+        if (focused != nullptr && isAncestorOf(focused) && !focused->isCheckable()) {
+            if (!focused->property("busy").toBool()) {
+                focused->click();
+            }
+            return;
+        }
+        if (m_primary != nullptr && m_primary->isEnabled() && !m_destructive) {
+            m_primary->click();
+            return;
+        }
     }
     QFrame::keyPressEvent(event);
 }

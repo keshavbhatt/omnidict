@@ -14,6 +14,7 @@
 #include <QPushButton>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QSignalSpy>
 #include <QSpinBox>
 #include <QTest>
 #include <QToolButton>
@@ -157,6 +158,29 @@ private Q_SLOTS:
         QTest::keyClick(sheet->cancelButton(), Qt::Key_Return);
         QVERIFY(sheet->isOpen());
         sheet->finish(false);
+    }
+
+    void enterPressesTheButtonWithTheFocus()
+    {
+        QWidget window;
+        window.resize(1024, 640);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        auto* sheet = new Sheet(u"Quit while it downloads?"_s);
+        auto* field = new QLineEdit(sheet);
+        sheet->body()->addWidget(field);
+        const FootButtons foot = sheet->setFoot(u"Quit"_s);
+        QSignalSpy quit(foot.primary, &QPushButton::clicked);
+        QSignalSpy kept(foot.cancel, &QPushButton::clicked);
+        sheet->open(&window);
+
+        field->setFocus();
+        QTest::keyClick(field, Qt::Key_Return);
+        QCOMPARE(quit.size(), 1);
+        foot.cancel->setFocus();
+        QTest::keyClick(foot.cancel, Qt::Key_Return);
+        QCOMPARE(kept.size(), 1);
+        QCOMPARE(quit.size(), 1);
     }
 
     // A sheet widens for a foot of long button names rather than cutting them; a number box
