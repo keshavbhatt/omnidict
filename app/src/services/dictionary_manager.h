@@ -8,6 +8,7 @@
 #include <QMetaType>
 #include <QObject>
 #include <QString>
+#include <QThreadPool>
 #include <QUrl>
 
 #include <map>
@@ -36,7 +37,8 @@ struct DownloadStatus
     State state = Waiting;
     qint64 received = 0;
     qint64 total = 0;
-    QString error; ///< set only when state == Failed
+    QString error;          ///< a sentence, set only when state == Failed
+    bool resumable = false; ///< Failed, and trying again carries on from `received`
 };
 
 /// Downloads, verifies and installs dictionaries from the catalogue
@@ -72,6 +74,9 @@ public:
     [[nodiscard]] bool isRefreshingCatalog() const { return m_catalogReply != nullptr; }
 
     [[nodiscard]] QList<DownloadStatus> downloads() const;
+    /// Bytes of `entry` on disk from a download that was stopped (by Cancel, or by quitting);
+    /// install() carries on from there. 0 when there are none, or while it is in downloads().
+    [[nodiscard]] qint64 keptBytes(const core::CatalogEntry& entry) const;
 
 public Q_SLOTS:
     /// Fetches the catalogue when it has never been fetched, is more than 24h
@@ -85,17 +90,28 @@ public Q_SLOTS:
     /// tracking it; the partial file is kept on disk so a later install()
     /// call can resume it.
     void cancel(const QString& dictId);
-    /// Uninstalls `dictId`. A no-op, quietly, when it is not installed.
+    /// Uninstalls `dictId`: emits aboutToRemove(), then removed() or removeFailed(). A no-op,
+    /// quietly, when it is not installed.
     void remove(const QString& dictId);
+    /// Once the dictionary at `openPath` is the open one: see core::removeOlderVersions().
+    void removeOlderVersions(const QString& openPath);
 
 Q_SIGNALS:
     void catalogChanged();
+    /// `reason` is a sentence: "No internet connection."
     void catalogFailed(const QString& reason);
     void downloadChanged(const omnidict::services::DownloadStatus& status);
     /// downloads() changed as a whole: one started, finished or was cancelled.
     void downloadsChanged();
+    /// Stopped by cancel(), before it was installed.
+    void cancelled(const QString& dictId);
     void installed(const QString& dictId);
+    /// Whoever has the dictionary open closes it before this returns: Windows does not remove
+    /// an open file.
+    void aboutToRemove(const QString& dictId);
     void removed(const QString& dictId);
+    /// Some or all of its files are still there.
+    void removeFailed(const QString& dictId);
 
 private:
     struct Download
@@ -145,6 +161,7 @@ private:
     // section on containers: std:: when it never crosses a Qt API boundary).
     std::map<QString, std::unique_ptr<Download>> m_downloads;
     QList<QString> m_queueOrder; ///< insertion order, for a stable downloads() and FIFO waiting
+    QThreadPool m_installs;      ///< last: waits for a running install, which reports to this object
 };
 
 } // namespace omnidict::services

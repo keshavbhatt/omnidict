@@ -25,7 +25,7 @@ public:
         Section,    ///< a heading over several dictionaries' rows, maybe with an action
         Dictionary, ///< the name of the dictionary whose entries follow
         Entry,
-        Note, ///< a muted line of text, such as "No headword matches"
+        Note, ///< a muted line of text: what an empty list is for
     };
     Q_ENUM(RowKind)
 
@@ -48,7 +48,7 @@ public:
         SideTextRole,   ///< short muted text at the right, such as the dictionary name
         ActionRole,     ///< Action of a heading
         ActionTextRole, ///< the heading's link text
-        DetailRole,     ///< muted text after a heading ("(Wiktionary)") or an entry ("from run")
+        DetailRole,     ///< quiet text after a heading ("Wiktionary") or an entry ("from run")
         HeadwordRole,   ///< the entry's headword; differs from the display text for a form ("ran")
     };
 
@@ -61,11 +61,12 @@ public:
     /// Names shown for saved entries and suggestions, by dictionary id.
     void setDictionaryNames(const QHash<QString, QString>& names);
 
-    /// `favorites` as core::favoriteKey(); `dictionaryCount` for the note
-    /// shown when nothing matched.
+    /// `favorites` as core::favoriteKey(). With one dictionary searched (`dictionaryCount`) the
+    /// rows need no heading and no dictionary name.
     void setResults(const core::SearchResults& results, const QStringList& favorites, int dictionaryCount);
     /// What an empty search shows: favourites, then recent entries. Their rows
-    /// carry no entry id; they are opened by dictionary and headword.
+    /// carry no entry id; they are opened by dictionary and headword. With neither, one line
+    /// says what will be listed here.
     void setSaved(const QList<core::SavedEntry>& recent, const QList<core::SavedEntry>& favorites);
     /// Updates the star of every row showing this entry.
     void setFavorite(const QString& dictId, const QString& headword, bool favorite);
@@ -75,8 +76,8 @@ public:
 
     /// The row of the first entry, or -1.
     [[nodiscard]] int firstEntryRow() const;
-    /// True when the list holds search results and none of them is a headword match.
-    [[nodiscard]] bool hasNoHeadwordMatches() const { return m_noHeadwordMatches; }
+    /// True when the list holds search results and nothing at all was found or suggested.
+    [[nodiscard]] bool foundNothing() const { return m_rows.isEmpty(); }
 
     [[nodiscard]] int rowCount(const QModelIndex& parent = {}) const override;
     [[nodiscard]] QVariant data(const QModelIndex& index, int role = Qt::DisplayRole) const override;
@@ -115,7 +116,6 @@ private:
     QSet<QString> m_favorites;
     int m_dictionaryCount = 0;
     bool m_definitionsExpanded = false;
-    bool m_noHeadwordMatches = false;
 };
 
 } // namespace omnidict::models

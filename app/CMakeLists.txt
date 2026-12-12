@@ -66,6 +66,12 @@ if(MSVC)
     add_compile_options(/utf-8 /bigobj)
 endif()
 
+# The look and the shared sheets (ADR-026): a squashed subtree of
+# github.com/keshavbhatt/ktechpit-style, never edited here. Added before the definitions below,
+# as it brings its own.
+get_filename_component(OMNIDICT_STYLE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../libs/ktechpit-style" ABSOLUTE)
+add_subdirectory("${OMNIDICT_STYLE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/ktechpit-style" EXCLUDE_FROM_ALL)
+
 # Qt hygiene: forces explicit string conversions and keyword-free signal syntax.
 add_compile_definitions(
     QT_NO_CAST_FROM_ASCII

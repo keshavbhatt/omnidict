@@ -1,11 +1,16 @@
 #pragma once
 
+#include "core/catalog.h"
+
 #include <QHash>
 #include <QWidget>
 
-class QHBoxLayout;
-class QLabel;
 class QPushButton;
+class QVBoxLayout;
+
+namespace tk::ui {
+class ProgressLine;
+}
 
 namespace omnidict::services {
 class DictionaryManager;
@@ -14,9 +19,12 @@ struct DownloadStatus;
 
 namespace omnidict::ui {
 
-/// What the window shows while no dictionary is installed
-/// (mocks/main-no-dictionaries.html): up to three suggested dictionaries from
-/// the catalogue with a Download button each, and a way to all of them.
+class DownloadPace;
+class StatePane;
+
+/// What the window shows while no dictionary is installed (mocks/main-no-dictionaries.html): up
+/// to three suggested dictionaries from the catalogue, each downloaded from its card, and the way
+/// to all of them.
 class FirstRunPanel : public QWidget
 {
     Q_OBJECT
@@ -24,7 +32,7 @@ class FirstRunPanel : public QWidget
 
 public:
     explicit FirstRunPanel(services::DictionaryManager& manager, QWidget* parent = nullptr);
-    ~FirstRunPanel() override = default;
+    ~FirstRunPanel() override;
 
 Q_SIGNALS:
     /// "Browse all dictionaries": the Dictionaries sheet, on its Available tab.
@@ -32,13 +40,26 @@ Q_SIGNALS:
 
 private:
     void rebuild();
-    void onDownloadChanged(const services::DownloadStatus& status);
+    void showFailure(const QString& reason);
+    [[nodiscard]] QWidget* buildCards(const QList<core::CatalogEntry>& entries);
+    /// The card's foot, for where its download stands.
+    void refreshCard(const QString& dictId);
+    [[nodiscard]] QWidget* buildFoot(const core::CatalogEntry& entry, const services::DownloadStatus* status);
+    [[nodiscard]] QPushButton* downloadButton(const core::CatalogEntry& entry, const QString& text,
+                                              const QString& icon, const QString& tip);
+    void showProgress(tk::ui::ProgressLine* line, const services::DownloadStatus& status) const;
+
+    struct Card
+    {
+        core::CatalogEntry entry;
+        QWidget* foot = nullptr; ///< Download, the progress, or what went wrong
+        QVBoxLayout* column = nullptr;
+    };
 
     services::DictionaryManager& m_manager;
-    QLabel* m_text = nullptr;
-    QHBoxLayout* m_cards = nullptr;
-    QPushButton* m_retry = nullptr;
-    QHash<QString, QPushButton*> m_buttons; ///< Download button per dictionary id
+    DownloadPace* m_pace;
+    StatePane* m_pane;
+    QHash<QString, Card> m_cards;
 };
 
 } // namespace omnidict::ui

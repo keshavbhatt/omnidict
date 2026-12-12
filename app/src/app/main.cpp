@@ -13,10 +13,9 @@
 #ifdef OMNIDICT_HAS_LICENSING
 #include "services/licensing/license_service.h"
 #endif
-#include "ui/icons.h"
 #include "ui/main_window.h"
 #include "ui/quick_lookup.h"
-#include "ui/theme_applier.h"
+#include "ui/theme.h"
 #include "ui/tray.h"
 
 #include <QApplication>
@@ -218,7 +217,7 @@ void setupMoreApps()
 std::unique_ptr<omnidict::services::ProStatus> attachExtras(omnidict::ui::MainWindow& window)
 {
     ktechpit::AppCatalog::instance()->setShowAll(
-        [&window](const QString& place, QWidget* from) { window.showMoreApps(place, from); });
+        [&window](const QString& place, QWidget* /*from*/) { window.showMoreApps(place); });
 #ifdef OMNIDICT_HAS_LICENSING
     // Checked on start and weekly, the last answer kept for offline use. Never headless (tests,
     // screenshots): no server there.
@@ -244,7 +243,7 @@ int runWindow(const QCommandLineParser& parser, const Options& options)
     }
     roots << dataDir + u"/dictionaries"_s;
 
-    QDir().mkpath(dataDir);
+    QDir().mkpath(dataDir + u"/dictionaries"_s);
     // A second launch on the same profile hands its word to the running window and ends.
     const QString query = parser.positionalArguments().join(u' ');
     omnidict::app::SingleInstance instance(omnidict::app::instanceKeyFor(dataDir));
@@ -254,8 +253,8 @@ int runWindow(const QCommandLineParser& parser, const Options& options)
     }
     omnidict::core::LogSink::setLogFile(dataDir + u"/logs/omnidict.log"_s);
     omnidict::core::Settings settings(dataDir + u"/settings.ini"_s);
-    const omnidict::ui::ThemeApplier theme(settings);
-    QApplication::setWindowIcon(omnidict::ui::icons::brand());
+    omnidict::ui::applyTheme(*qApp, settings);
+    QApplication::setWindowIcon(omnidict::ui::appIcon());
 
     omnidict::services::DictionaryManager dictionaries(
         dataDir + u"/dictionaries"_s, dataDir + u"/cache"_s,

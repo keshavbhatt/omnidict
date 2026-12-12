@@ -2,21 +2,26 @@
 
 #include "core/entry.h"
 #include "core/settings.h"
+#include "tk/ui/buttons.h"
+#include "tk/ui/fields.h"
+#include "tk/ui/style.h"
+#include "tk/ui/surfaces.h"
+#include "tk/ui/text.h"
 #include "ui/entry_view.h"
-#include "ui/icons.h"
-#include "ui/search_field.h"
-#include "ui/style.h"
+#include "ui/state_pane.h"
 
 #include <QApplication>
 #include <QClipboard>
 #include <QDesktopServices>
-#include <QFrame>
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QLabel>
+#include <QLineEdit>
 #include <QMouseEvent>
+#include <QPainter>
 #include <QPushButton>
+#include <QStackedWidget>
 #include <QTimer>
 #include <QToolButton>
 #include <QUrl>
@@ -43,6 +48,7 @@ constexpr int kMaxWordChars = 64;
 constexpr int kMaxWords = 5;
 constexpr int kAlsoInMax = 3;
 constexpr int kSuggestions = 5;
+constexpr int kSuggestionsShown = 3; // side by side in the popup
 
 /// Request ids of the popup's own: far above the main window's, which count up from 1.
 quint64 nextRequestId()
@@ -51,61 +57,32 @@ quint64 nextRequestId()
     return ++next;
 }
 
-QString link(const QString& href, const QString& text)
-{
-    return u"<a href=\"%1\">%2</a>"_s.arg(href.toHtmlEscaped(), text.toHtmlEscaped());
-}
-
 } // namespace
 
 QuickLookup::QuickLookup(services::LookupService* lookup, core::Settings& settings, QWidget* parent)
     : QWidget(parent, Qt::Window | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint)
     , m_lookup(lookup)
     , m_settings(settings)
+    , m_pages(new QStackedWidget(this))
+    , m_entryPage(buildEntryPage())
+    , m_proPage(buildProPage())
+    , m_message(new StatePane(this))
     , m_typingPause(new QTimer(this))
 {
     setObjectName(u"quickLookup"_s);
-    setWindowTitle(titleWithApp(tr("Quick lookup")));
-    setAttribute(Qt::WA_TranslucentBackground); // the frame below draws the rounded window
-    resize(kWidth, kHeight);
+    setWindowTitle(tk::ui::titleWithApp(tr("Quick lookup")));
+    setAttribute(Qt::WA_TranslucentBackground); // paintEvent draws the rounded window
 
-    auto* root = new QVBoxLayout(this);
-    root->setContentsMargins(0, 0, 0, 0);
-    auto* frame = new QFrame(this);
-    frame->setProperty("quickPopup", true);
-    root->addWidget(frame);
-    auto* layout = new QVBoxLayout(frame);
-    layout->setContentsMargins(0, 0, 0, 0);
-    layout->setSpacing(0);
-    layout->addWidget(buildHeader(frame));
-
-    auto* body = new QVBoxLayout;
-    body->setContentsMargins(18, 4, 18, 10);
-    body->setSpacing(6);
-    m_dictionaryName = new QLabel(frame);
-    m_dictionaryName->setObjectName(u"quickDictionary"_s);
-    makeSectionLabel(m_dictionaryName);
-    body->addWidget(m_dictionaryName);
-    m_entry = new EntryView(frame);
-    m_entry->setObjectName(u"quickEntry"_s);
-    m_entry->setCompact(true);
-    body->addWidget(m_entry, 1);
-    m_message = new QLabel(frame);
+    auto* column = new QVBoxLayout(this);
+    column->setContentsMargins(1, 1, 0, 1); // the border; a scroll bar reaches the right edge
+    column->setSpacing(0);
+    column->addWidget(buildHeader());
     m_message->setObjectName(u"quickMessage"_s);
-    m_message->setWordWrap(true);
-    m_message->setTextFormat(Qt::RichText);
-    m_message->setAlignment(Qt::AlignTop | Qt::AlignLeft);
-    connect(m_message, &QLabel::linkActivated, this, &QuickLookup::openLink);
-    body->addWidget(m_message, 1);
-    m_also = new QLabel(frame);
-    m_also->setObjectName(u"quickAlso"_s);
-    m_also->setProperty("muted", true);
-    m_also->setTextFormat(Qt::RichText);
-    connect(m_also, &QLabel::linkActivated, this, &QuickLookup::openLink);
-    body->addWidget(m_also);
-    layout->addLayout(body, 1);
-    layout->addWidget(buildFooter(frame));
-    m_message->hide();
+    m_pages->addWidget(m_entryPage);
+    m_pages->addWidget(m_message);
+    m_pages->addWidget(m_proPage);
+    column->addWidget(m_pages, 1);
+    column->addWidget(buildFooter());
 
     m_typingPause->setSingleShot(true);
     m_typingPause->setInterval(kTypingPauseMs);
@@ -114,84 +91,147 @@ QuickLookup::QuickLookup(services::LookupService* lookup, core::Settings& settin
     connect(m_search, &QLineEdit::returnPressed, this,
             [this] { Q_EMIT openInMain(m_search->text().trimmed()); });
     connect(m_entry, &EntryView::headwordActivated, this, &QuickLookup::lookUp);
-
     connect(lookup, &services::LookupService::searchFinished, this, &QuickLookup::onSearchFinished);
     connect(lookup, &services::LookupService::entryLoaded, this, &QuickLookup::onEntryLoaded);
+    connect(tk::ui::notifier(), &tk::ui::StyleNotifier::scaleChanged, this, &QuickLookup::fitSize);
+    connect(tk::ui::notifier(), &tk::ui::StyleNotifier::changed, this, qOverload<>(&QWidget::update));
+    fitSize();
+    showEmpty();
 }
 
-QWidget* QuickLookup::buildHeader(QWidget* frame)
+void QuickLookup::fitSize()
 {
-    auto* header = new QWidget(frame);
+    resize(tk::ui::scaled(kWidth), tk::ui::scaled(kHeight));
+}
+
+void QuickLookup::paintEvent(QPaintEvent* /*event*/)
+{
+    QPainter painter(this);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setPen(tk::ui::tokens().border);
+    painter.setBrush(tk::ui::tokens().elevated);
+    const qreal corner = tk::ui::radius::card();
+    painter.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), corner, corner);
+}
+
+QWidget* QuickLookup::buildHeader()
+{
+    auto* header = new QWidget(this);
     header->setObjectName(u"quickHeader"_s);
     header->installEventFilter(this); // dragging its empty part moves the frameless window
-    auto* layout = new QHBoxLayout(header);
-    layout->setContentsMargins(12, 12, 12, 8);
-    layout->setSpacing(8);
-    m_search = new SearchField(header);
+    auto* row = new QHBoxLayout(header);
+    row->setContentsMargins(tk::ui::gap::items(), tk::ui::gap::items(), tk::ui::gap::items(),
+                            tk::ui::gap::items());
+    row->setSpacing(tk::ui::gap::related());
+    m_search = tk::ui::searchField(tr("Look up a word"), {}, header);
     m_search->setObjectName(u"quickSearch"_s);
-    m_search->setPlaceholderText(tr("Look up a word"));
-    layout->addWidget(m_search, 1);
-    auto* close = new QToolButton(header);
+    m_search->installEventFilter(this); // Esc closes; it does not only empty the field
+    row->addWidget(m_search, 1);
+    QToolButton* close =
+        tk::ui::iconButton(u"x"_s, tr("Close"), {}, tk::ui::Kind::Flat, tk::ui::Size::Default, header);
+    close->setToolTip(tk::ui::tipWithKey(tr("Close"), QKeySequence(Qt::Key_Escape)));
     close->setObjectName(u"quickClose"_s);
-    close->setAutoRaise(true);
-    close->setIcon(icons::themed(u"x"_s, Tokens::current().text));
-    close->setToolTip(tr("Close (Escape)"));
-    close->setAccessibleName(tr("Close"));
     connect(close, &QToolButton::clicked, this, &QWidget::close);
-    layout->addWidget(close);
+    row->addWidget(close);
     return header;
 }
 
-QWidget* QuickLookup::buildFooter(QWidget* frame)
+QWidget* QuickLookup::buildEntryPage()
 {
-    auto* foot = new QFrame(frame);
-    foot->setProperty("sheetFoot", true);
-    auto* layout = new QHBoxLayout(foot);
-    layout->setContentsMargins(12, 8, 12, 8);
-    layout->setSpacing(6);
-    m_hints = new QWidget(foot);
-    auto* hintsLayout = new QHBoxLayout(m_hints);
-    hintsLayout->setContentsMargins(0, 0, 0, 0);
-    hintsLayout->setSpacing(6);
-    const auto hint = [this, hintsLayout](const QString& key, const QString& text) {
-        hintsLayout->addWidget(makeKeyCaps(key, m_hints));
-        auto* label = new QLabel(text, m_hints);
-        label->setProperty("muted", true);
-        label->setProperty("small", true);
-        hintsLayout->addWidget(label);
-        hintsLayout->addSpacing(6);
+    auto* page = new QWidget(this);
+    auto* column = new QVBoxLayout(page);
+    column->setContentsMargins(tk::ui::pad::card(), tk::ui::gap::small(), 0, tk::ui::pad::card());
+    column->setSpacing(tk::ui::gap::small());
+    m_dictionaryName = tk::ui::sectionLabel({}, page);
+    m_dictionaryName->setObjectName(u"quickDictionary"_s);
+    column->addWidget(m_dictionaryName);
+    m_entry = new EntryView(page);
+    m_entry->setObjectName(u"quickEntry"_s);
+    m_entry->setCompact(true);
+    column->addWidget(m_entry, 1);
+    m_also = tk::ui::label({}, tk::ui::Role::Small, tk::ui::Tone::Muted, page);
+    m_also->setObjectName(u"quickAlso"_s);
+    m_also->setTextFormat(Qt::RichText);
+    m_also->setWordWrap(true);
+    m_also->setContentsMargins(0, 0, tk::ui::pad::card(), 0);
+    m_also->setTextInteractionFlags(Qt::LinksAccessibleByMouse | Qt::LinksAccessibleByKeyboard);
+    connect(m_also, &QLabel::linkActivated, this, &QuickLookup::openLink);
+    column->addWidget(m_also);
+    return page;
+}
+
+QWidget* QuickLookup::buildProPage()
+{
+    // mocks/pro-prompts.html, Quick lookup on Free.
+    auto* page = new QWidget(this);
+    page->setObjectName(u"quickPro"_s);
+    auto* column = new QVBoxLayout(page);
+    column->setContentsMargins(tk::ui::pad::card(), tk::ui::gap::items(), tk::ui::pad::card(),
+                               tk::ui::pad::card());
+    column->setSpacing(tk::ui::gap::related());
+    column->addWidget(
+        tk::ui::label(tr("Use quick lookup with Pro"), tk::ui::Role::Heading, tk::ui::Tone::Text, page));
+    column->addWidget(new tk::ui::Paragraph(tr("See what a word means right here, from any app. Free looks "
+                                               "words up in Omnidict's own window."),
+                                            page));
+    m_proNote = tk::ui::label({}, tk::ui::Role::Small, tk::ui::Tone::Muted, page);
+    m_proNote->setObjectName(u"quickProNote"_s);
+    m_proNote->setTextFormat(Qt::RichText);
+    m_proNote->setWordWrap(true);
+    m_proNote->setTextInteractionFlags(Qt::LinksAccessibleByMouse | Qt::LinksAccessibleByKeyboard);
+    connect(m_proNote, &QLabel::linkActivated, this, &QuickLookup::openLink);
+    column->addWidget(m_proNote);
+    column->addStretch(1);
+    return page;
+}
+
+QWidget* QuickLookup::buildFooter()
+{
+    auto* foot = new QWidget(this);
+    auto* column = new QVBoxLayout(foot);
+    column->setContentsMargins(0, 0, 0, 0);
+    column->setSpacing(0);
+    column->addWidget(tk::ui::hairline(foot));
+    auto* row = new QHBoxLayout;
+    row->setContentsMargins(tk::ui::gap::groups(), tk::ui::gap::items(), tk::ui::gap::groups(),
+                            tk::ui::gap::items());
+    row->setSpacing(tk::ui::gap::related());
+    column->addLayout(row);
+
+    m_hint = new QWidget(foot);
+    auto* hint = new QHBoxLayout(m_hint);
+    hint->setContentsMargins(0, 0, 0, 0);
+    hint->setSpacing(tk::ui::gap::small());
+    hint->addWidget(tk::ui::keyCaps(tk::ui::keyText(QKeySequence(Qt::Key_Escape)), m_hint));
+    hint->addWidget(tk::ui::label(tr("closes"), tk::ui::Role::Small, tk::ui::Tone::Muted, m_hint));
+    row->addWidget(m_hint);
+
+    const auto add = [foot](const QString& text, const QString& name, tk::ui::Kind kind, const QString& icon,
+                            const QString& tip) {
+        QPushButton* button = tk::ui::button(text, kind, tk::ui::Size::Small, icon, foot);
+        button->setObjectName(name);
+        button->setToolTip(tip);
+        return button;
     };
-    hint(tr("Enter"), tr("open in Omnidict"));
-    hint(tr("Esc"), tr("close"));
-    layout->addWidget(m_hints);
-    // On Free (mocks/pro-prompts.html note 2).
-    m_whatProAdds = new QPushButton(tr("What Pro adds"), foot);
-    m_whatProAdds->setObjectName(u"quickWhatPro"_s);
-    m_whatProAdds->setProperty("linkButton", true);
-    m_whatProAdds->setCursor(Qt::PointingHandCursor);
-    connect(m_whatProAdds, &QPushButton::clicked, this, [this] {
-        close();
-        Q_EMIT proRequested();
-    });
-    layout->addWidget(m_whatProAdds);
-    layout->addStretch(1);
-    m_open = new QPushButton(tr("Open in Omnidict"), foot);
-    m_open->setObjectName(u"quickOpen"_s);
-    m_open->setProperty("small", true);
-    connect(m_open, &QPushButton::clicked, this, [this] { Q_EMIT openInMain(m_search->text().trimmed()); });
-    layout->addWidget(m_open);
-    m_plan = new QPushButton(tr("Choose a plan"), foot);
-    m_plan->setObjectName(u"quickPlan"_s);
-    m_plan->setProperty("small", true);
-    m_plan->setProperty("primary", true);
+    const QString openTip = tk::ui::tipWithKey(tr("Open in Omnidict"), QKeySequence(Qt::Key_Return));
+    m_free = add(tr("Look it up in Omnidict"), u"quickFree"_s, tk::ui::Kind::Default, {}, openTip);
+    m_open = add(tr("Open in Omnidict"), u"quickOpen"_s, tk::ui::Kind::Default, u"external-link"_s, openTip);
+    m_plan = add(tr("Choose a plan"), u"quickPlan"_s, tk::ui::Kind::Primary, u"external-link"_s,
+                 tr("Opens the checkout in your browser, with the prices in your currency"));
+    for (const QPushButton* button : {m_free, m_open}) {
+        connect(button, &QPushButton::clicked, this,
+                [this] { Q_EMIT openInMain(m_search->text().trimmed()); });
+    }
     connect(m_plan, &QPushButton::clicked, this, [this] {
         if (const services::ProStatus* pro = m_pro.data(); pro != nullptr) {
             QDesktopServices::openUrl(pro->checkoutUrl(services::ProStatus::Source::QuickLookup));
         }
         close();
     });
-    layout->addWidget(m_plan);
-    applyProFooter();
+    row->addWidget(m_free);
+    row->addStretch(1);
+    row->addWidget(m_open);
+    row->addWidget(m_plan);
     return foot;
 }
 
@@ -202,14 +242,21 @@ void QuickLookup::setProStatus(services::ProStatus* pro)
     }
     m_pro = pro;
     if (pro != nullptr) {
-        connect(pro, &services::ProStatus::statusChanged, this, [this] {
-            applyProFooter();
+        const auto again = [this] {
             if (isVisible()) {
                 search();
+            } else {
+                refreshFooter();
+            }
+        };
+        connect(pro, &services::ProStatus::statusChanged, this, again);
+        connect(pro, &services::ProStatus::checkingChanged, this, [this] {
+            if (proOnly()) {
+                showProOnly(m_search->text().trimmed());
             }
         });
     }
-    applyProFooter();
+    refreshFooter();
 }
 
 bool QuickLookup::proOnly() const
@@ -218,29 +265,35 @@ bool QuickLookup::proOnly() const
     return pro != nullptr && !pro->hasPro();
 }
 
-void QuickLookup::applyProFooter()
+void QuickLookup::refreshFooter()
 {
     const bool free = proOnly();
-    m_hints->setVisible(!free);
-    m_whatProAdds->setVisible(free);
+    m_hint->setVisible(!free);
+    m_free->setVisible(free);
     m_plan->setVisible(free);
-    m_open->setText(free ? tr("Look it up in Omnidict") : tr("Open in Omnidict"));
+    m_open->setVisible(!free && m_pages->currentWidget() == m_entryPage);
 }
 
 void QuickLookup::showProOnly(const QString& text)
 {
-    m_dictionaryName->clear();
-    m_also->clear();
-    m_entry->hide();
-    const QString instead =
-        text.isEmpty() ? tr("Look words up in Omnidict instead, or get Pro to see meanings right here "
-                            "from any app.")
-                       : tr("Look %1 up in Omnidict instead, or get Pro to see meanings right here from "
-                            "any app.")
-                             .arg(u"<i>%1</i>"_s.arg(text.toHtmlEscaped()));
-    m_message->setText(
-        u"<p><b>%1</b></p><p>%2</p>"_s.arg(tr("Quick lookup is part of Omnidict Pro"), instead));
-    m_message->show();
+    const QString instead = text.isEmpty()
+                                ? tr("Looking words up in Omnidict is free.")
+                                : tr("Looking %1 up in Omnidict is free.").arg(text.toHtmlEscaped());
+    const QString check =
+        m_pro->checking() ? tr("Checking with Ktechpit...")
+                          : tr("Bought already? %1.").arg(tk::ui::inlineLink(u"#check"_s, tr("Check again")));
+    m_proNote->setText(instead + u' ' + tk::ui::inlineLink(u"#whatpro"_s, tr("What Pro adds")) + u". "_s +
+                       check);
+    m_pages->setCurrentWidget(m_proPage);
+    refreshFooter();
+}
+
+void QuickLookup::showEmpty()
+{
+    m_message->showMessage(u"book-open"_s, tr("Look up a word"),
+                           tr("Type it here, or select it in the other app before you press the shortcut."));
+    m_pages->setCurrentWidget(m_message);
+    refreshFooter();
 }
 
 void QuickLookup::setDictionaries(const QList<services::DictionaryInfo>& dictionaries)
@@ -319,9 +372,7 @@ void QuickLookup::search()
         return;
     }
     if (text.isEmpty() || m_lookup == nullptr) {
-        m_dictionaryName->clear();
-        m_entry->showEntry({}, {});
-        m_also->clear();
+        showEmpty();
         return;
     }
     const core::SearchQuery query{.text = text,
@@ -345,8 +396,6 @@ void QuickLookup::onSearchFinished(quint64 requestId, const core::SearchResults&
         return;
     }
     const core::ResultGroup& best = results.headwords.first();
-    m_message->hide();
-    m_entry->show();
     m_dictionaryName->setText(best.dictName);
     showOtherDictionaries(best.rows.first().headword, results);
     m_entryRequest = nextRequestId();
@@ -361,28 +410,35 @@ void QuickLookup::showOtherDictionaries(const QString& headword, const core::Sea
         const core::ResultGroup& group = results.headwords.at(i);
         if (!group.rows.isEmpty() &&
             group.rows.first().headword.compare(headword, Qt::CaseInsensitive) == 0) {
-            links << link(u"entry:%1/%2"_s.arg(group.dictId).arg(group.rows.first().id), group.dictName);
+            links << tk::ui::inlineLink(u"entry:%1/%2"_s.arg(group.dictId).arg(group.rows.first().id),
+                                        group.dictName);
         }
     }
     m_also->setText(links.isEmpty() ? QString() : tr("Also in %1").arg(links.join(u", "_s)));
+    m_also->setVisible(!links.isEmpty());
 }
 
 void QuickLookup::showNothingFound(const QString& text, const QList<core::SuggestedWord>& suggestions)
 {
-    m_dictionaryName->clear();
-    m_also->clear();
-    m_entry->hide();
-    QString html = u"<p>%1</p>"_s.arg(tr("\"%1\" is not in your dictionaries.").arg(text.toHtmlEscaped()));
-    if (!suggestions.isEmpty()) {
-        QStringList words;
-        for (const core::SuggestedWord& suggestion : suggestions) {
-            words << link(u"word:%1"_s.arg(suggestion.entry.headword), suggestion.entry.headword);
+    QStringList words;
+    for (const core::SuggestedWord& suggestion : suggestions) {
+        if (!words.contains(suggestion.entry.headword) && words.size() < kSuggestionsShown) {
+            words << suggestion.entry.headword;
         }
-        words.removeDuplicates();
-        html += u"<p>%1</p>"_s.arg(tr("Did you mean %1?").arg(words.join(u", "_s)));
     }
-    m_message->setText(html);
-    m_message->show();
+    tk::ui::EmptyState* message =
+        m_message->showMessage(u"search"_s, tr("No entry for \"%1\"").arg(text),
+                               words.isEmpty() ? tr("Check the spelling, or use a wildcard such as bio*.")
+                                               : tr("Did you mean one of these?"));
+    for (const QString& word : std::as_const(words)) {
+        QPushButton* pick =
+            tk::ui::button(tk::ui::buttonText(word), tk::ui::Kind::Default, tk::ui::Size::Small, {}, message);
+        pick->setObjectName(u"quickSuggestion"_s);
+        connect(pick, &QPushButton::clicked, this, [this, word] { lookUp(word); });
+        message->addAction(pick);
+    }
+    m_pages->setCurrentWidget(m_message);
+    refreshFooter();
 }
 
 void QuickLookup::onEntryLoaded(quint64 requestId, const QString& dictId, const core::Entry& entry,
@@ -395,14 +451,24 @@ void QuickLookup::onEntryLoaded(quint64 requestId, const QString& dictId, const 
     if (info != nullptr) {
         m_dictionaryName->setText(info->name);
     }
+    m_entry->setTextPercent(m_settings.entryTextPercent());
     m_entry->showEntry(html, info != nullptr ? info->attribution : QString());
+    m_pages->setCurrentWidget(m_entryPage);
+    refreshFooter();
     Q_EMIT entryShown(dictId, entry.headword);
 }
 
 void QuickLookup::openLink(const QString& href)
 {
-    if (href.startsWith(u"word:"_s)) {
-        lookUp(href.mid(5));
+    if (href == u"#whatpro"_s) {
+        close();
+        Q_EMIT proRequested();
+        return;
+    }
+    if (href == u"#check"_s) {
+        if (services::ProStatus* pro = m_pro.data(); pro != nullptr) {
+            pro->refresh();
+        }
         return;
     }
     if (href.startsWith(u"entry:"_s)) {
@@ -452,6 +518,13 @@ void QuickLookup::changeEvent(QEvent* event)
 
 bool QuickLookup::eventFilter(QObject* watched, QEvent* event)
 {
+    if (watched == m_search) {
+        if (event->type() == QEvent::KeyPress && static_cast<QKeyEvent*>(event)->key() == Qt::Key_Escape) {
+            close();
+            return true;
+        }
+        return QWidget::eventFilter(watched, event);
+    }
     if (event->type() == QEvent::MouseButtonPress &&
         static_cast<QMouseEvent*>(event)->button() == Qt::LeftButton) {
         if (QWindow* window = windowHandle()) {

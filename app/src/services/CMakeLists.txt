@@ -15,6 +15,8 @@ qt_add_library(omnidict_services STATIC
     lookup_service.cpp
     lookup_service.h
     pro_status.h
+    real_path.cpp
+    real_path.h
     selection.cpp
     selection.h
 )
@@ -32,7 +34,7 @@ target_link_libraries(omnidict_services
 # (ADR-022); the quick lookup key through RegisterHotKey (user32, linked by default); the
 # selected word through UI Automation (COM, mocks/windows.html note 5).
 if(WIN32)
-    target_sources(omnidict_services PRIVATE autostart_windows.cpp selection_windows.cpp)
+    target_sources(omnidict_services PRIVATE autostart_windows.cpp real_path_windows.cpp selection_windows.cpp)
     target_link_libraries(omnidict_services PRIVATE WindowsApp ole32 oleaut32 uiautomationcore)
 endif()
 

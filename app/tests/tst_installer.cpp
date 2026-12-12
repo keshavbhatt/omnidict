@@ -5,6 +5,7 @@
 #include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QTemporaryDir>
 #include <QTest>
 
@@ -201,6 +202,33 @@ private Q_SLOTS:
         const Bundle* found = library.find(u"sample-en"_s);
         QVERIFY(found != nullptr);
         QCOMPARE(found->meta().version, u"2026.09.2"_s);
+    }
+
+    void olderVersionsGoOnceTheNewOneIsOpen()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto put = [&dir](const QString& path) {
+            QVERIFY(QDir().mkpath(QFileInfo(dir.filePath(path)).path()));
+            QVERIFY(QFile::copy(fixturePath(), dir.filePath(path)));
+        };
+        put(u"installed/sample-en/2026.09.1/dict.sqlite"_s);
+        put(u"installed/sample-en/2026.10.1/dict.sqlite"_s);
+        put(u"installed/sample-en/2026.11.1/dict.sqlite"_s);      // arrived since
+        put(u"installed/sample-en/2026.08.1/dict.sqlite.part"_s); // being installed
+        put(u"installed/other/2026.01.1/dict.sqlite"_s);
+        const QDir root(dir.filePath(u"installed"_s));
+
+        removeOlderVersions(root.filePath(u"sample-en/2026.10.1/dict.sqlite"_s),
+                            dir.filePath(u"elsewhere"_s));
+        QVERIFY(root.exists(u"sample-en/2026.09.1"_s)); // not ours: a --bundles directory
+
+        removeOlderVersions(root.filePath(u"sample-en/2026.10.1/dict.sqlite"_s), root.path());
+        QVERIFY(!root.exists(u"sample-en/2026.09.1"_s));
+        QVERIFY(root.exists(u"sample-en/2026.10.1/dict.sqlite"_s));
+        QVERIFY(root.exists(u"sample-en/2026.11.1/dict.sqlite"_s));
+        QVERIFY(root.exists(u"sample-en/2026.08.1/dict.sqlite.part"_s));
+        QVERIFY(root.exists(u"other/2026.01.1/dict.sqlite"_s));
     }
 
     void dictIdMismatchFails()

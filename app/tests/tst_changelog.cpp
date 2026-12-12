@@ -42,6 +42,21 @@ private Q_SLOTS:
         QVERIFY(changelogSection(QString(), u"10.0.0"_s).isEmpty());
     }
 
+    void notesAreGroupedInPlainWords()
+    {
+        const auto notes =
+            omnidict::core::changelogNotes(u"Two lines\nof one lead.\n\nA second.\n\n"
+                                           "### Added\n- **Bold** and `code`\n  wrapped\n- Two\n\n"
+                                           "### Fixed\n- Three"_s);
+        QCOMPARE(notes.lead, (QStringList{u"Two lines of one lead."_s, u"A second."_s}));
+        QCOMPARE(notes.groups.size(), 2);
+        QCOMPARE(notes.groups.at(0).title, u"Added"_s);
+        QCOMPARE(notes.groups.at(0).items, (QStringList{u"Bold and code wrapped"_s, u"Two"_s}));
+        QCOMPARE(notes.groups.at(1).title, u"Fixed"_s);
+        QCOMPARE(notes.groups.at(1).items, QStringList{u"Three"_s});
+        QVERIFY(omnidict::core::changelogNotes({}).groups.isEmpty());
+    }
+
     void realChangelogHasNotesForThisVersion()
     {
         QFile file(QString::fromLatin1(OMNIDICT_CHANGELOG_PATH));

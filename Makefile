@@ -47,7 +47,8 @@ lint-app: build
 # reuse 6 scans git-ignored trees such as pipeline/.venv, so lint what git
 # tracks plus new files; CI runs the full `reuse lint` on a clean checkout.
 lint: lint-pipeline lint-app
-	git ls-files --cached --others --exclude-standard -z | xargs -0 reuse lint-file
+	# A link that points out of the repository (ktechpit-style has one) is not a file to check.
+	git ls-files --cached --others --exclude-standard -z | xargs -0 sh -c 'for f; do [ -L "$$f" ] || [ ! -e "$$f" ] || printf "%s\0" "$$f"; done' _ | xargs -0 reuse lint-file
 
 format:
 	$(MAKE) -C pipeline format

@@ -3,6 +3,27 @@
 All notable changes to Omnidict. The format follows [Keep a Changelog](https://keepachangelog.com/);
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [1.3.0] - unreleased
+
+A fresh look, and downloads that tell you more.
+
+### Added
+- Downloads show how much has come, how fast, and how long is left. The Dictionaries button shows a ring while one runs.
+- A download that was stopped is offered again with Continue, and Omnidict asks before it quits during one.
+- Settings has a search field, and Size of text and controls makes the whole app larger, up to 150%.
+
+### Changed
+- A new look for every window, in light and dark.
+- Text size in entries is now a percentage, on top of the size of everything else. The size you chose is kept for entries; the result list now follows Size of text and controls.
+- Links inside an entry are coloured, and underlined under the pointer.
+- Report a problem puts the details in the report for you, with nothing to paste.
+- On Windows, the quick lookup shortcut has a Turn off button.
+
+### Fixed
+- A download that stopped on a server error keeps what had arrived, so it carries on from there.
+- On Windows, a dictionary can be removed, and an update no longer leaves the old version on the disk. If something else keeps a dictionary from being removed, Omnidict now says so. (#5)
+- On Windows, Show in folder opens the folder the dictionaries are really in. (#5)
+
 ## [1.2.0] - 2026-11-18
 
 Omnidict comes to Windows.

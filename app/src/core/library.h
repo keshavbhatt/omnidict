@@ -32,4 +32,9 @@ private:
     QStringList m_problems;
 };
 
+/// Removes the versions of a dictionary older than the open one, `<dict_id>/<version>/dict.sqlite`
+/// under `dictionariesRoot`. An update prunes them itself, except on Windows, where a file that
+/// is still open for searching cannot be removed until the new version has taken its place.
+void removeOlderVersions(const QString& openPath, const QString& dictionariesRoot);
+
 } // namespace omnidict::core

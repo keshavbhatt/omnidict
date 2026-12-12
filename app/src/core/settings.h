@@ -29,11 +29,12 @@ class Settings : public QObject
     Q_DISABLE_COPY_MOVE(Settings)
 
 public:
-    /// Text size in pixels for the entry (the result list uses one pixel less), and its
-    /// bounds (Ctrl+Plus, Ctrl+Minus, Ctrl+0).
-    static constexpr int kDefaultEntryTextSize = 15;
-    static constexpr int kMinEntryTextSize = 11;
-    static constexpr int kMaxEntryTextSize = 28;
+    /// Text size in entries, in percent of the app's text for reading, its bounds and one step
+    /// of Ctrl+Plus and Ctrl+Minus (mocks/settings.html, Appearance).
+    static constexpr int kDefaultEntryTextPercent = 100;
+    static constexpr int kMinEntryTextPercent = 70;
+    static constexpr int kMaxEntryTextPercent = 190;
+    static constexpr int kEntryTextStep = 10;
 
     /// Settings kept in an INI file at `iniFilePath` (in the profile directory).
     explicit Settings(const QString& iniFilePath, QObject* parent = nullptr);
@@ -49,8 +50,14 @@ public:
     // appearance/
     [[nodiscard]] Theme theme() const;
     void setTheme(Theme theme);
-    [[nodiscard]] int entryTextSize() const;
-    void setEntryTextSize(int pixels); ///< clamped to the bounds above
+    /// Size of text and controls: 1 follows the desktop, up to 1.5.
+    [[nodiscard]] qreal textSize() const;
+    void setTextSize(qreal size);
+    /// A size kept in pixels by Omnidict 1.2 and before carries over (15 px is 100%).
+    [[nodiscard]] int entryTextPercent() const;
+    void setEntryTextPercent(int percent); ///< clamped to the bounds above
+    /// To the next whole step up (1) or down (-1).
+    void stepEntryText(int direction);
 
     // search/
     /// Show the best match while typing (the entry follows the first result).
@@ -104,7 +111,7 @@ public:
 
 Q_SIGNALS:
     void themeChanged(omnidict::core::Theme theme);
-    void entryTextSizeChanged(int pixels);
+    void entryTextPercentChanged(int percent);
     /// Any of showBestMatch, searchDefinitions or suggestSpellings changed.
     void searchOptionsChanged();
     void dictionaryFilterChanged(const QString& dictId);

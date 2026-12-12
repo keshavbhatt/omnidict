@@ -26,6 +26,8 @@ Checks: >
   -readability-redundant-access-specifiers
 WarningsAsErrors: ''
 HeaderFilterRegex: 'app/src/.*'
+# Subtrees are checked in their own repositories.
+ExcludeHeaderFilterRegex: 'app/src/modules/.*'
 FormatStyle: file
 CheckOptions:
   readability-function-size.LineThreshold: 60

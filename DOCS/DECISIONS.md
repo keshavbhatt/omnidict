@@ -639,3 +639,30 @@ leaving the job red until KDE changes its mind.
 arm64. Flathub builds its own arm64 and is where they get updates. If KDE publishes the SDK
 for arm64 again, adding the platform and the matrix row back is enough.
 
+## ADR-026: The interface comes from ktechpit-style (2026-12-12)
+
+**Status.** Accepted (owner, 2026-12-12: "in next version of omnidict we need to adapt
+ktechpit-style"; the mocks approved the same day).
+
+**Context.** Omnidict carried its own style sheet, tokens, icons, switch, toast and dialogs.
+The studio now has one design system for every app, the `ktechpit-style` module (MIT, the
+owner's), which Transcriber adopted first.
+
+**Decision.**
+- The module is a squashed subtree in `libs/ktechpit-style`, from
+  github.com/keshavbhatt/ktechpit-style, never edited here. A change goes into its own
+  repository and is pulled with `git subtree pull`.
+- The app's own styling is deleted. What stays Omnidict's: the headword, pattern and warm
+  colours (`ui/theme.h`), the entry's style sheet, and five glyphs the module does not have.
+- Sheets open over the window and never stack; one that asks a question opens in the place of
+  the sheet below it, which comes back. Window shortcuts rest while a sheet is open.
+- Text size in entries is a percentage on top of the module's Size of text and controls; the
+  old pixel setting is read once and converted.
+- `tst_guards` runs the module's guards over every state in five looks. With
+  `OMNIDICT_GRAB_DIR` set it saves each state as a picture, for comparing with the mocks.
+
+**Consequences.** No new third-party code: the module depends on Qt only, and its glyphs are the
+Lucide set already in use. The snap, AppImage, Windows and Flatpak builds need `libs/` beside
+`app/`, so they must build from the repository root. The module's source becomes public with the
+next push of this repository. Rejected: copying the module's parts into `app/src/ui`, which is
+the drift the module exists to end.

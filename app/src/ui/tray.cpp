@@ -3,13 +3,14 @@
 #include "core/settings.h"
 #include "services/autostart.h"
 #include "services/global_shortcuts.h"
-#include "ui/icons.h"
+#include "tk/ui/icons.h"
+#include "tk/ui/overlays.h"
+#include "tk/ui/style.h"
 #include "ui/main_window.h"
-#include "ui/style.h"
+#include "ui/theme.h"
 
 #include <QAction>
 #include <QApplication>
-#include <QEvent>
 #include <QKeySequence>
 #include <QMenu>
 
@@ -20,13 +21,14 @@ namespace omnidict::ui {
 namespace {
 
 constexpr int kNoticeMs = 8000;
+constexpr const char* kGlyph = "glyph";
 
 /// The colour app icon, sent to the panel as pixels: a theme icon goes as a name, which the
 /// desktop cannot find for a snap or a Flatpak (their icons are inside the sandbox), and the
 /// panel then shows nothing.
 QIcon trayIcon()
 {
-    return icons::brand();
+    return appIcon();
 }
 
 } // namespace
@@ -44,8 +46,14 @@ Tray::Tray(MainWindow& window, core::Settings& settings, services::Autostart& au
     m_icon->setToolTip(u"Omnidict"_s);
     buildMenu();
     m_icon->setContextMenu(m_menu);
-    refreshIcons();
-    qApp->installEventFilter(this); // the theme changed: the menu's glyphs follow
+    // The panel keeps the pictures it was sent: new ones when the theme changes.
+    connect(tk::ui::notifier(), &tk::ui::StyleNotifier::changed, this, [this] {
+        for (QAction* action : m_menu->actions()) {
+            if (const QString glyph = action->property(kGlyph).toString(); !glyph.isEmpty()) {
+                action->setIcon(tk::ui::icons::themed(glyph, tk::ui::Tone::Muted));
+            }
+        }
+    });
     connect(m_icon, &QSystemTrayIcon::activated, this, &Tray::onActivated);
     connect(&m_settings, &core::Settings::keepInTrayChanged, this, [this] {
         update();
@@ -95,50 +103,32 @@ bool Tray::keepsRunning() const
 
 void Tray::buildMenu()
 {
-    auto* title = m_menu->addAction(icons::brand(), u"Omnidict"_s);
+    auto* title = m_menu->addAction(appIcon(), u"Omnidict"_s);
     title->setEnabled(false);
     m_menu->addSeparator();
-    QAction* open = m_menu->addAction(tr("Open Omnidict"), &m_window, &MainWindow::bringToFront);
-    open->setObjectName(u"trayOpen"_s);
-    m_glyphs.append({open, u"book"_s});
-    m_quickLookup =
-        m_menu->addAction(tr("Quick lookup"), &m_window, [this] { m_window.showQuickLookup({}, {}, false); });
+    const auto add = [this](const QString& icon, const QString& text, auto slot) {
+        QAction* action = tk::ui::addMenuItem(m_menu, icon, text);
+        action->setProperty(kGlyph, icon);
+        connect(action, &QAction::triggered, &m_window, slot);
+        return action;
+    };
+    add(u"book-open"_s, tr("Open Omnidict"), [this] {
+        m_window.bringToFront();
+    })->setObjectName(u"trayOpen"_s);
+    m_quickLookup = add(u"search"_s, tr("Quick lookup"), [this] { m_window.showQuickLookup({}, {}, false); });
     m_quickLookup->setObjectName(u"trayQuickLookup"_s);
-    m_glyphs.append({m_quickLookup, u"search"_s});
     m_menu->addSeparator();
-    m_glyphs.append({m_menu->addAction(tr("Dictionaries..."), &m_window,
-                                       [this] {
-                                           m_window.bringToFront();
-                                           m_window.showDictionaries();
-                                       }),
-                     u"books"_s});
-    m_glyphs.append({m_menu->addAction(tr("Settings..."), &m_window,
-                                       [this] {
-                                           m_window.bringToFront();
-                                           m_window.showSettings();
-                                       }),
-                     u"settings"_s});
+    add(u"library"_s, tr("Dictionaries..."), [this] {
+        m_window.bringToFront();
+        m_window.showDictionaries();
+    });
+    add(u"settings"_s, tr("Settings"), [this] {
+        m_window.bringToFront();
+        m_window.showSettings();
+    });
     m_menu->addSeparator();
-    QAction* quit = m_menu->addAction(tr("Quit Omnidict"), &m_window, &MainWindow::quit);
+    QAction* quit = add(u"power"_s, tr("Quit Omnidict"), [this] { m_window.quit(); });
     quit->setObjectName(u"trayQuit"_s);
-    m_glyphs.append({quit, u"power"_s});
-}
-
-void Tray::refreshIcons()
-{
-    // The main menu's glyphs, in the same colour (mocks/tray.html).
-    const QColor color = Tokens::current().muted;
-    for (const auto& [action, glyph] : std::as_const(m_glyphs)) {
-        action->setIcon(icons::themed(glyph, color));
-    }
-}
-
-bool Tray::eventFilter(QObject* watched, QEvent* event)
-{
-    if (watched == qApp && event->type() == QEvent::ApplicationPaletteChange) {
-        refreshIcons();
-    }
-    return QObject::eventFilter(watched, event);
 }
 
 void Tray::update()
@@ -183,7 +173,7 @@ void Tray::showFirstCloseNotice()
     m_settings.setTrayNoticeShown(true);
     m_icon->showMessage(tr("Omnidict is still running"),
                         tr("Quick lookup keeps working. Open or quit Omnidict from its icon in the panel."),
-                        icons::brand(), kNoticeMs);
+                        appIcon(), kNoticeMs);
 }
 
 void Tray::setStartAtLogin(bool enabled)

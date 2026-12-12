@@ -1,12 +1,15 @@
 #pragma once
 
+#include "core/settings.h"
+
 #include <QTextBrowser>
 
 namespace omnidict::ui {
 
-/// Shows one entry's HTML (DOCS/entry-html.md) with the desktop style sheet
-/// built from the design tokens, followed by the dictionary's credit line.
-/// `lex:` links become headwordActivated(); no other link is followed.
+/// Shows one entry's HTML (DOCS/entry-html.md) as mocks/main.html draws it, followed by the
+/// dictionary's credit line. The text has its own size, Text size in entries, on top of Size of
+/// text and controls. `lex:` links become headwordActivated(); no other link is followed. Nearly
+/// every word of an entry is a link, so a link is underlined only under the pointer.
 class EntryView : public QTextBrowser
 {
     Q_OBJECT
@@ -19,31 +22,35 @@ public:
     /// `credit` is plain text, shown under a rule at the end (the content
     /// licence asks for it on every entry).
     void showEntry(const QString& html, const QString& credit);
-    /// Body text size in pixels; headings scale with it.
-    void setTextSize(int pixels);
-    /// Without the main pane's margins, for the Quick Lookup popup, whose own padding
+    /// Text size in entries, in percent (core::Settings::entryTextPercent).
+    void setTextPercent(int percent);
+    /// Without the main pane's margins, for the quick lookup popup, whose own padding
     /// lines the entry up with its dictionary name (mocks/quick-lookup.html).
     void setCompact(bool compact);
-    /// The entry as plain text, for the clipboard (labels included, though they are drawn as images).
+    /// The entry as plain text, for the clipboard.
     [[nodiscard]] QString plainText() const;
 
 Q_SIGNALS:
     void headwordActivated(const QString& headword);
 
 protected:
-    void changeEvent(QEvent* event) override;
+    void resizeEvent(QResizeEvent* event) override;
     void wheelEvent(QWheelEvent* event) override;
+    void mouseMoveEvent(QMouseEvent* event) override;
+    void leaveEvent(QEvent* event) override;
 
 private:
-    void applyStyleSheet();
+    void restyle();
     void render();
-    /// The HTML with every label replaced by an image of it in its bordered box.
-    [[nodiscard]] QString withLabelImages(const QString& html);
+    void fitColumn();
+    void underlineLinkAt(const QPoint& pos);
     void onAnchorClicked(const QUrl& url);
 
     QString m_html;
     QString m_credit;
-    int m_textSize = 15;
+    int m_percent = core::Settings::kDefaultEntryTextPercent;
+    int m_linkStart = -1; ///< where the underlined link starts, -1 for none
+    bool m_compact = false;
 };
 
 } // namespace omnidict::ui

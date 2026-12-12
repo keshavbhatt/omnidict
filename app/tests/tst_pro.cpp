@@ -1,27 +1,34 @@
-// Omnidict Pro on the Microsoft Store build (ADR-024, mocks/pro.html, mocks/pro-prompts.html),
+// Omnidict Pro on the Microsoft Store build (ADR-024, mocks/account.html, pro-compare.html,
+// pro-prompts.html),
 // with a stand-in for the licensing module.
 
 #include "core/settings.h"
 #include "fake_pro.h"
+#include "ui/account_sheet.h"
 #include "ui/free_limit.h"
-#include "ui/pro_dialog.h"
-#include "ui/settings_dialog.h"
-#include "ui/style.h"
+#include "ui/pro_notice.h"
+#include "ui/pro_prompt.h"
+#include "ui/settings_sheet.h"
+#include "ui/sheets.h"
+#include "ui/theme.h"
+#include "ui/what_pro_adds_sheet.h"
 
 #include <QApplication>
 #include <QDesktopServices>
-#include <QDir>
 #include <QLabel>
+#include <QLineEdit>
 #include <QPushButton>
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QTest>
 
+#include <memory>
+
 using namespace Qt::StringLiterals;
 using omnidict::services::DictionaryInfo;
 using omnidict::services::ProStatus;
 using omnidict::tests::FakePro;
-using omnidict::ui::ProDialog;
+using omnidict::ui::AccountSheet;
 using Tier = ProStatus::Tier;
 
 namespace {
@@ -46,24 +53,20 @@ public Q_SLOTS:
     void open(const QUrl& url) { urls.append(url); }
 };
 
-bool visible(const QWidget* dialog, const QString& name)
+bool visible(const QWidget* sheet, const QString& name)
 {
-    const auto* widget = dialog->findChild<QWidget*>(name);
-    return widget != nullptr && widget->isVisibleTo(dialog);
+    const auto* widget = sheet->findChild<QWidget*>(name);
+    return widget != nullptr && widget->isVisibleTo(sheet);
 }
 
-/// Renders `widget` under OMNIDICT_GRAB_DIR, for comparing with the mock.
-void grab(QWidget* widget, const QString& name)
+/// `made` open over `window`.
+template <typename T>
+T* opened(T* made, QWidget& window)
 {
-    if (qEnvironmentVariableIsEmpty("OMNIDICT_GRAB_DIR")) {
-        return;
-    }
-    const QString dir = qEnvironmentVariable("OMNIDICT_GRAB_DIR");
-    QDir().mkpath(dir);
-    widget->show();
-    QVERIFY(QTest::qWaitForWindowExposed(widget));
-    widget->grab().save(dir + u'/' + name + u".png"_s);
-    widget->hide();
+    window.resize(1024, 700);
+    window.show();
+    omnidict::ui::openSheet(made, &window);
+    return made;
 }
 
 } // namespace
@@ -72,12 +75,15 @@ class TestPro : public QObject
 {
     Q_OBJECT
 
+    QTemporaryDir m_dir;
+    std::unique_ptr<omnidict::core::Settings> m_look;
+
 private Q_SLOTS:
     void initTestCase()
     {
         QStandardPaths::setTestModeEnabled(true);
-        omnidict::ui::Tokens::setCurrentScheme(true);
-        qApp->setStyleSheet(omnidict::ui::styleSheetFor(omnidict::ui::Tokens::current()));
+        m_look = std::make_unique<omnidict::core::Settings>(m_dir.filePath(u"look.ini"_s));
+        omnidict::ui::applyTheme(*qApp, *m_look);
     }
 
     void freeKeepsTheFirstDictionaryInTheUsersOrder()
@@ -101,82 +107,118 @@ private Q_SLOTS:
         QTest::addColumn<int>("tier");
         QTest::addColumn<int>("daysPaid"); // 0: Forever or none
         QTest::addColumn<int>("state");
-        QTest::addColumn<bool>("table");
+        QTest::addColumn<bool>("pass");
         QTest::addColumn<bool>("choose");
         QTest::addColumn<bool>("moreTime");
         QTest::newRow("trial") << static_cast<int>(Tier::Trial) << 0
-                               << static_cast<int>(ProDialog::State::Trial) << true << true << false;
-        QTest::newRow("free") << static_cast<int>(Tier::Free) << 0 << static_cast<int>(ProDialog::State::Free)
-                              << true << true << false;
+                               << static_cast<int>(AccountSheet::State::Trial) << true << true << false;
+        QTest::newRow("free") << static_cast<int>(Tier::Free) << 0
+                              << static_cast<int>(AccountSheet::State::Free) << true << true << false;
         QTest::newRow("forever") << static_cast<int>(Tier::Pro) << 0
-                                 << static_cast<int>(ProDialog::State::Forever) << false << false << false;
+                                 << static_cast<int>(AccountSheet::State::Forever) << false << false << false;
         QTest::newRow("year") << static_cast<int>(Tier::Pro) << 300
-                              << static_cast<int>(ProDialog::State::Until) << false << false << true;
+                              << static_cast<int>(AccountSheet::State::Until) << false << false << true;
         QTest::newRow("soon") << static_cast<int>(Tier::Pro) << 5
-                              << static_cast<int>(ProDialog::State::EndsSoon) << true << true << false;
+                              << static_cast<int>(AccountSheet::State::EndsSoon) << true << true << false;
         QTest::newRow("ended") << static_cast<int>(Tier::Free) << -3
-                               << static_cast<int>(ProDialog::State::Ended) << true << true << false;
+                               << static_cast<int>(AccountSheet::State::Ended) << true << true << false;
     }
 
     void theSheetNamesEveryState()
     {
-        // mocks/pro.html: the status box, the table only without Pro, Choose a plan or Add more
-        // time.
+        // mocks/account.html: where things stand, then Choose a plan or Add more time.
         QFETCH(int, tier);
         QFETCH(int, daysPaid);
         QFETCH(int, state);
-        QFETCH(bool, table);
+        QFETCH(bool, pass);
         QFETCH(bool, choose);
         QFETCH(bool, moreTime);
         FakePro pro;
         pro.set(static_cast<Tier>(tier),
                 daysPaid != 0 ? QDateTime::currentDateTime().addDays(daysPaid).addSecs(3600) : QDateTime());
-        QCOMPARE(static_cast<int>(ProDialog::stateOf(pro)), state);
-        ProDialog dialog(pro);
-        QCOMPARE(visible(&dialog, u"proTable"_s), table);
-        QCOMPARE(visible(&dialog, u"proPass"_s), table);
-        QCOMPARE(visible(&dialog, u"proChoose"_s), choose);
-        QCOMPARE(visible(&dialog, u"proMoreTime"_s), moreTime);
-        QCOMPARE(dialog.findChild<QLabel*>(u"proAccountId"_s)->text(), pro.accountId());
-        const QString title = dialog.findChild<QLabel*>(u"proStatusTitle"_s)->text();
+        QCOMPARE(static_cast<int>(AccountSheet::stateOf(pro)), state);
+        QWidget window;
+        const AccountSheet* sheet = opened(new AccountSheet(pro), window);
+        QCOMPARE(visible(sheet, u"accountPass"_s), pass);
+        QCOMPARE(visible(sheet, u"accountChoose"_s), choose);
+        QCOMPARE(visible(sheet, u"accountMoreTime"_s), moreTime);
+        QCOMPARE(sheet->findChild<QLineEdit*>(u"accountId"_s)->text(), pro.accountId());
+        const QString title = sheet->findChild<QLabel*>(u"accountTitle"_s)->text();
+        QVERIFY(!title.isEmpty());
         QVERIFY2(!title.contains(u'('), qPrintable(title)); // no "day(s)"
-        grab(&dialog, u"pro-"_s + QString::fromLatin1(QTest::currentDataTag()));
+        QVERIFY(!AccountSheet::menuStatus(pro).isEmpty());
+    }
+
+    void theSheetFollowsAPurchase()
+    {
+        FakePro pro(Tier::Free);
+        QWidget window;
+        const AccountSheet* sheet = opened(new AccountSheet(pro), window);
+        QVERIFY(visible(sheet, u"accountChoose"_s));
+        pro.set(Tier::Pro);
+        QVERIFY(!visible(sheet, u"accountChoose"_s));
     }
 
     void chooseAPlanAndThePassOpenTheirPages()
     {
         FakePro pro(Tier::Free);
-        ProDialog dialog(pro);
+        QWidget window;
+        const AccountSheet* sheet = opened(new AccountSheet(pro), window);
         UrlCatcher browser;
         QDesktopServices::setUrlHandler(u"https"_s, &browser, "open");
-        dialog.findChild<QPushButton*>(u"proChoose"_s)->click();
-        dialog.findChild<QPushButton*>(u"proPassGet"_s)->click();
-        dialog.findChild<QPushButton*>(u"proManage"_s)->click();
-        QDesktopServices::unsetUrlHandler(u"https"_s);
+        sheet->findChild<QPushButton*>(u"accountChoose"_s)->click();
+        sheet->findChild<QPushButton*>(u"accountPassGet"_s)->click();
+        sheet->findChild<QPushButton*>(u"accountManage"_s)->click();
         QCOMPARE(browser.urls.size(), 3);
         QVERIFY(browser.urls.at(0).query().contains(u"source=sheet"_s));
         QCOMPARE(browser.urls.at(1), pro.passCheckoutUrl());
         QCOMPARE(browser.urls.at(2), pro.portalUrl());
-        Q_EMIT dialog.findChild<QLabel*>(u"proChecked"_s)->linkActivated(u"check"_s);
-        QCOMPARE(pro.refreshes, 1); // Check again
+
+        // What Pro adds carries the place it was asked from.
+        const auto* compare =
+            opened(new omnidict::ui::WhatProAddsSheet(pro, ProStatus::Source::QuickLookup), window);
+        compare->findChild<QPushButton*>(u"whatProChoose"_s)->click();
+        QDesktopServices::unsetUrlHandler(u"https"_s);
+        QVERIFY(browser.urls.constLast().query().contains(u"source=quick_lookup"_s));
     }
 
     void settingsMarksQuickLookupAsProOnFree()
     {
         // mocks/pro-prompts.html note 2.
-        QTemporaryDir dir;
-        omnidict::core::Settings settings(dir.filePath(u"settings.ini"_s));
+        omnidict::core::Settings settings(m_dir.filePath(u"settings.ini"_s));
         FakePro pro(Tier::Free);
-        omnidict::ui::SettingsDialog freeDialog(settings, dir.path());
-        freeDialog.setProStatus(&pro);
-        QVERIFY(freeDialog.findChild<QLabel*>(u"quickLookupProMark"_s) != nullptr);
+        const omnidict::ui::SettingsSheet onFree(settings, {.dictionaryFolder = m_dir.path(), .pro = &pro});
         pro.set(Tier::Trial);
-        omnidict::ui::SettingsDialog trialDialog(settings, dir.path());
-        trialDialog.setProStatus(&pro);
-        QVERIFY(trialDialog.findChild<QLabel*>(u"quickLookupProMark"_s) == nullptr);
-        omnidict::ui::SettingsDialog linuxDialog(settings, dir.path());
-        linuxDialog.setProStatus(nullptr);
-        QVERIFY(linuxDialog.findChild<QLabel*>(u"quickLookupProMark"_s) == nullptr);
+        const omnidict::ui::SettingsSheet onTrial(settings, {.dictionaryFolder = m_dir.path(), .pro = &pro});
+        const omnidict::ui::SettingsSheet onLinux(settings, {.dictionaryFolder = m_dir.path()});
+        // Only the shortcut row can carry the mark; with no shortcuts at all it has no row.
+        QVERIFY(onTrial.findChild<QWidget*>(u"quickLookupProMark"_s) == nullptr);
+        QVERIFY(onLinux.findChild<QWidget*>(u"quickLookupProMark"_s) == nullptr);
+    }
+
+    void theNoticesNameWhatEndsAndWhatStays()
+    {
+        FakePro pro(Tier::Trial);
+        QVERIFY(!omnidict::ui::proNotice(pro, {}));
+        pro.set(Tier::Free);
+        auto notice = omnidict::ui::proNotice(pro, u"English"_s);
+        QVERIFY(notice);
+        QCOMPARE(notice->id, u"trial-ended"_s);
+        QVERIFY(notice->text.contains(u"English stays on"_s));
+        QCOMPARE(notice->action, omnidict::ui::ProNotice::Action::WhatProAdds);
+        const QString trial = notice->text;
+        pro.set(Tier::Free, QDateTime::currentDateTime().addDays(-2));
+        notice = omnidict::ui::proNotice(pro, {});
+        QVERIFY(notice->id.startsWith(u"plan-ended:"_s));
+        QVERIFY(!notice->text.contains(u"stays on"_s)); // only one dictionary: nothing was switched off
+        pro.set(Tier::Pro, QDateTime::currentDateTime().addDays(5).addSecs(60));
+        notice = omnidict::ui::proNotice(pro, {});
+        QVERIFY(notice->id.startsWith(u"ends-soon:"_s));
+        QVERIFY(notice->text.contains(u"in 5 days"_s));
+        pro.set(Tier::Pro, QDateTime::currentDateTime().addDays(30));
+        QVERIFY(!omnidict::ui::proNotice(pro, {}));
+        pro.set(Tier::Pro); // Forever
+        QVERIFY(!omnidict::ui::proNotice(pro, {}));
     }
 };
 

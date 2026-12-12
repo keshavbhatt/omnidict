@@ -61,6 +61,8 @@ public:
         /// When set, the route answers 302 with this path as the Location, the way
         /// GitHub serves a release asset from another host (ADR-016).
         QString redirectTo{};
+        /// Answered in place of 200 or 206, with the body.
+        int status = 0;
     };
 
     explicit TestHttpServer(QObject* parent = nullptr)
@@ -139,8 +141,8 @@ private:
             partial = true;
         }
         const QByteArray content = route.body.mid(static_cast<qsizetype>(start));
-        writeBody(socket, partial ? 206 : 200, content, partial, start, route.body.size(), route.splitAt,
-                  route.pauseMs);
+        writeBody(socket, route.status != 0 ? route.status : (partial ? 206 : 200), content, partial, start,
+                  route.body.size(), route.splitAt, route.pauseMs);
     }
 
     static void writeRedirect(QTcpSocket* socket, const QUrl& target)
@@ -377,6 +379,10 @@ private Q_SLOTS:
         const QString partPath = QDir(cacheDir.path()).filePath(u"downloads/dict-slow-1.odict.part"_s);
         QVERIFY(QFile::exists(partPath));
         QVERIFY(QFileInfo(partPath).size() > 0);
+        // What came is offered again, also after a restart: "Continue" in the catalogue.
+        QCOMPARE(manager.keptBytes(entry), QFileInfo(partPath).size());
+        const DictionaryManager later(dictDir.path(), cacheDir.path(), server.urlFor(u"/catalog.json"_s));
+        QCOMPARE(later.keptBytes(entry), QFileInfo(partPath).size());
     }
 
     void notFoundReportsFailureMessage()
@@ -397,6 +403,71 @@ private Q_SLOTS:
         QVERIFY(it != downloads.end());
         QVERIFY(!it->error.isEmpty());
         QVERIFY(it->error.contains(u"404"_s));
+        QVERIFY(!it->resumable); // nothing came, so nothing to carry on from
+        QCOMPARE(manager.keptBytes(entry), 0);
+    }
+
+    void aServerErrorKeepsWhatHadCome_data()
+    {
+        QTest::addColumn<int>("status");
+        QTest::addColumn<bool>("kept");
+        QTest::newRow("gone for now") << 404 << true;
+        QTest::newRow("busy") << 503 << true;
+        QTest::newRow("nothing after what is kept") << 416 << false;
+    }
+
+    void aServerErrorKeepsWhatHadCome()
+    {
+        QFETCH(const int, status);
+        QFETCH(const bool, kept);
+        TestHttpServer server;
+        TestHttpServer::Route route;
+        route.body = "<html>an error page</html>";
+        route.status = status;
+        server.addRoute(u"/file.odict"_s, route);
+        QTemporaryDir dictDir;
+        QTemporaryDir cacheDir;
+        const QString partPath = QDir(cacheDir.path()).filePath(u"downloads/dict-err-1.odict.part"_s);
+        const QByteArray came = m_compressedFixture.left(m_compressedFixture.size() / 2);
+        QVERIFY(QDir().mkpath(QFileInfo(partPath).absolutePath()));
+        {
+            QFile part(partPath);
+            QVERIFY(part.open(QIODevice::WriteOnly));
+            part.write(came);
+        }
+        DictionaryManager manager(dictDir.path(), cacheDir.path(), server.urlFor(u"/catalog.json"_s));
+        manager.install(makeEntry(u"dict-err"_s, u"1"_s, server.urlFor(u"/file.odict"_s), m_compressedFixture,
+                                  m_installedSize));
+        QVERIFY(QTest::qWaitFor(
+            [&] { return stateOf(manager.downloads(), u"dict-err"_s) == DownloadStatus::Failed; }, 5000));
+        QFile part(partPath);
+        QCOMPARE(part.open(QIODevice::ReadOnly), kept);
+        QCOMPARE(part.readAll(), kept ? came : QByteArray());
+    }
+
+    /// Quit while a dictionary is being installed: the install ends first.
+    void goesAwayDuringAnInstall()
+    {
+        TestHttpServer server;
+        TestHttpServer::Route route;
+        route.body = m_compressedFixture;
+        server.addRoute(u"/sample-en.odict"_s, route);
+        for (int i = 0; i < 5; ++i) {
+            QTemporaryDir dictDir;
+            QTemporaryDir cacheDir;
+            {
+                DictionaryManager manager(dictDir.path(), cacheDir.path(), server.urlFor(u"/catalog.json"_s));
+                manager.install(makeEntry(u"sample-en"_s, u"2026.09.1"_s,
+                                          server.urlFor(u"/sample-en.odict"_s), m_compressedFixture,
+                                          m_installedSize));
+                QSignalSpy changed(&manager, &DictionaryManager::downloadChanged);
+                while (stateOf(manager.downloads(), u"sample-en"_s) != DownloadStatus::Installing) {
+                    QVERIFY(changed.wait(5000));
+                }
+            }
+            QCoreApplication::processEvents();
+            QVERIFY(QFile::exists(QDir(dictDir.path()).filePath(u"sample-en/2026.09.1/dict.sqlite"_s)));
+        }
     }
 
     void aServerFileNewerThanTheCatalogueSaysSo()

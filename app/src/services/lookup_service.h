@@ -52,6 +52,8 @@ public:
 public Q_SLOTS:
     /// Rebuilds the library from these directories (see core::Library::discover).
     void openLibrary(const QStringList& roots);
+    /// Closes every dictionary file; searches find nothing until openLibrary().
+    void closeLibrary();
     /// Opens the history and favourites database; without it nothing is remembered.
     void openUserData(const QString& path);
     void search(quint64 requestId, const omnidict::core::SearchQuery& query);

@@ -12,7 +12,10 @@ inline constexpr QLatin1StringView kWhatsNewSeenVersion{"window/whatsNewSeenVers
 
 // appearance/
 inline constexpr QLatin1StringView kTheme{"appearance/theme"};
-inline constexpr QLatin1StringView kEntryTextSize{"appearance/entryTextSize"};
+inline constexpr QLatin1StringView kTextSize{"appearance/textSize"};
+inline constexpr QLatin1StringView kEntryTextPercent{"appearance/entryTextPercent"};
+/// Pixels, written by Omnidict 1.2 and before; read until a percentage is chosen.
+inline constexpr QLatin1StringView kEntryTextPixels{"appearance/entryTextSize"};
 
 // search/
 inline constexpr QLatin1StringView kShowBestMatch{"search/showBestMatch"};

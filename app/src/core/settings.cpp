@@ -13,6 +13,9 @@ namespace {
 
 // The defaults table: every setting's value before the user changes it.
 constexpr Theme kDefaultTheme = Theme::System;
+constexpr qreal kDefaultTextSize = 1.0;
+constexpr qreal kMaxTextSize = 1.5;
+constexpr int kPixelsAtHundredPercent = 15; // the default of Omnidict 1.2 and before
 constexpr bool kDefaultShowBestMatch = true;
 constexpr bool kDefaultSearchDefinitions = true;
 constexpr bool kDefaultSuggestSpellings = true;
@@ -89,17 +92,49 @@ void Settings::setTheme(Theme theme)
     }
 }
 
-int Settings::entryTextSize() const
+qreal Settings::textSize() const
 {
-    const int value = m_store->value(keys::kEntryTextSize, kDefaultEntryTextSize).toInt();
-    return std::clamp(value, kMinEntryTextSize, kMaxEntryTextSize);
+    bool number = false;
+    const qreal value = m_store->value(keys::kTextSize, kDefaultTextSize).toReal(&number);
+    return number ? std::clamp(value, kDefaultTextSize, kMaxTextSize) : kDefaultTextSize;
 }
 
-void Settings::setEntryTextSize(int pixels)
+void Settings::setTextSize(qreal size)
 {
-    const int clamped = std::clamp(pixels, kMinEntryTextSize, kMaxEntryTextSize);
-    if (store(keys::kEntryTextSize, clamped, kDefaultEntryTextSize)) {
-        Q_EMIT entryTextSizeChanged(clamped);
+    store(keys::kTextSize, std::clamp(size, kDefaultTextSize, kMaxTextSize), kDefaultTextSize);
+}
+
+int Settings::entryTextPercent() const
+{
+    int percent = kDefaultEntryTextPercent;
+    if (m_store->contains(keys::kEntryTextPercent)) {
+        percent = m_store->value(keys::kEntryTextPercent).toInt();
+    } else if (m_store->contains(keys::kEntryTextPixels)) {
+        percent = qRound(m_store->value(keys::kEntryTextPixels).toInt() * 100.0 / kPixelsAtHundredPercent);
+    }
+    return std::clamp(percent, kMinEntryTextPercent, kMaxEntryTextPercent);
+}
+
+void Settings::setEntryTextPercent(int percent)
+{
+    const int clamped = std::clamp(percent, kMinEntryTextPercent, kMaxEntryTextPercent);
+    if (clamped == entryTextPercent()) {
+        return;
+    }
+    m_store->remove(keys::kEntryTextPixels); // its place is taken
+    store(keys::kEntryTextPercent, clamped, kDefaultEntryTextPercent);
+    Q_EMIT entryTextPercentChanged(clamped);
+}
+
+void Settings::stepEntryText(int direction)
+{
+    // From 107%, carried over from pixels, up goes to 110% and down to 100%.
+    const int at = entryTextPercent();
+    const int below = (at / kEntryTextStep) * kEntryTextStep;
+    if (direction > 0) {
+        setEntryTextPercent(below + kEntryTextStep);
+    } else {
+        setEntryTextPercent(at == below ? below - kEntryTextStep : below);
     }
 }
 

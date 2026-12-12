@@ -9,7 +9,9 @@
 #include <QWidget>
 
 class QLabel;
+class QLineEdit;
 class QPushButton;
+class QStackedWidget;
 class QTimer;
 
 namespace omnidict::core {
@@ -20,7 +22,7 @@ struct Entry;
 namespace omnidict::ui {
 
 class EntryView;
-class SearchField;
+class StatePane;
 
 /// The Quick Lookup popup (DOCS/quick-lookup.md, mocks/quick-lookup.html): a small
 /// window over the other apps with the best match for one word. Opened by the global
@@ -49,7 +51,7 @@ public:
     void lookUp(const QString& word);
 
     /// Omnidict Pro (Microsoft Store build): on Free the popup says quick lookup is Pro, with
-    /// Look it up in Omnidict as the free way out (mocks/pro-prompts.html note 2). Null: no
+    /// Look it up in Omnidict as the free way on (mocks/pro-prompts.html note 2). Null: no
     /// limit.
     void setProStatus(services::ProStatus* pro);
 
@@ -60,19 +62,23 @@ public:
 Q_SIGNALS:
     /// "Open in Omnidict" or Enter: the main window should show `word` with all results.
     void openInMain(const QString& word);
-    /// What Pro adds: the main window should show Omnidict Pro.
+    /// What Pro adds: the main window should show the sheet of that name.
     void proRequested();
     /// An entry is on screen (for tests and debug hooks).
     void entryShown(const QString& dictId, const QString& headword);
 
 protected:
+    void paintEvent(QPaintEvent* event) override;
     void keyPressEvent(QKeyEvent* event) override;
     void changeEvent(QEvent* event) override;
     bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
-    QWidget* buildHeader(QWidget* frame);
-    QWidget* buildFooter(QWidget* frame);
+    [[nodiscard]] QWidget* buildHeader();
+    [[nodiscard]] QWidget* buildEntryPage();
+    [[nodiscard]] QWidget* buildProPage();
+    [[nodiscard]] QWidget* buildFooter();
+    void fitSize();
     void pickInitialWord();
     void search();
     void onSearchFinished(quint64 requestId, const core::SearchResults& results,
@@ -81,7 +87,9 @@ private:
                        const QString& html, bool favorite);
     [[nodiscard]] bool proOnly() const;
     void showProOnly(const QString& text);
-    void applyProFooter();
+    void showEmpty();
+    /// The foot's buttons for what is on screen.
+    void refreshFooter();
     void showNothingFound(const QString& text, const QList<core::SuggestedWord>& suggestions);
     void showOtherDictionaries(const QString& headword, const core::SearchResults& results);
     void openLink(const QString& href);
@@ -90,17 +98,21 @@ private:
     QPointer<services::LookupService> m_lookup;
     core::Settings& m_settings;
     QList<services::DictionaryInfo> m_dictionaries;
-    SearchField* m_search = nullptr;
+    QLineEdit* m_search = nullptr;
+    QStackedWidget* m_pages = nullptr;
     QLabel* m_dictionaryName = nullptr;
     EntryView* m_entry = nullptr;
-    QLabel* m_message = nullptr; ///< nothing found, with suggestions
-    QLabel* m_also = nullptr;    ///< "Also in" the other dictionaries with the word
+    QLabel* m_also = nullptr; ///< "Also in" the other dictionaries with the word
+    QLabel* m_proNote = nullptr;
+    QWidget* m_entryPage;           ///< made after the parts above, which are in it and in the Pro page
+    QWidget* m_proPage;             ///< on Free
+    StatePane* m_message = nullptr; ///< no word yet, or nothing found, with suggestions
     QTimer* m_typingPause = nullptr;
     QPointer<services::ProStatus> m_pro;
-    QWidget* m_hints = nullptr;           ///< Enter and Esc
-    QPushButton* m_open = nullptr;        ///< Open in Omnidict, or Look it up in Omnidict on Free
-    QPushButton* m_plan = nullptr;        ///< Choose a plan, on Free
-    QPushButton* m_whatProAdds = nullptr; ///< on Free
+    QWidget* m_hint = nullptr;     ///< Esc closes
+    QPushButton* m_open = nullptr; ///< Open in Omnidict, with an entry on screen
+    QPushButton* m_free = nullptr; ///< Look it up in Omnidict, on Free
+    QPushButton* m_plan = nullptr; ///< Choose a plan, on Free
     quint64 m_searchRequest = 0;
     quint64 m_entryRequest = 0;
     bool m_pickWordOnActivation = false;

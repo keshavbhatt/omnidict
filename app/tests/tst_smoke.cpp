@@ -5,16 +5,22 @@
 #include "services/autostart.h"
 #include "services/dictionary_manager.h"
 #include "services/global_shortcuts.h"
-#include "ui/about_dialog.h"
+#include "tk/ui/choices.h"
+#include "tk/ui/shared.h"
+#include "tk/ui/text.h"
+#include "ui/about_sheet.h"
+#include "ui/entry_pane.h"
 #include "ui/entry_view.h"
+#include "ui/first_run_panel.h"
 #include "ui/main_window.h"
-#include "ui/more_apps_dialog.h"
+#include "ui/pro_prompt.h"
 #include "ui/quick_lookup.h"
-#include "ui/settings_dialog.h"
-#include "ui/style.h"
-#include "ui/switch_button.h"
-#include "ui/toast.h"
+#include "ui/settings_sheet.h"
+#include "ui/sheets.h"
+#include "ui/state_pane.h"
+#include "ui/theme.h"
 #include "ui/tray.h"
+#include "ui/what_pro_adds_sheet.h"
 
 #include <QAbstractItemModel>
 #include <QApplication>
@@ -22,21 +28,23 @@
 #include <QDesktopServices>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QGuiApplication>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListView>
 #include <QMenu>
 #include <QPushButton>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QTest>
-#include <QTimer>
 #include <QToolButton>
 #include <QWheelEvent>
 
 #include <AppCatalog.h>
+#include <memory>
 
 using namespace Qt::StringLiterals;
 using omnidict::models::ResultsModel;
@@ -54,6 +62,38 @@ QStringList rows(const QAbstractItemModel* model)
         out << (kind == ResultsModel::RowKind::Entry ? QString() : u"# "_s) + index.data().toString();
     }
     return out;
+}
+
+/// The lines at the top of the window that are there now.
+QList<tk::ui::NoteBox*> topNotes(const QWidget& window)
+{
+    QList<tk::ui::NoteBox*> notes = window.findChildren<tk::ui::NoteBox*>(u"topNote"_s);
+    erase_if(notes, [&window](const tk::ui::NoteBox* note) { return !note->isVisibleTo(&window); });
+    return notes;
+}
+
+/// What the message in the entry's place says, title and text.
+QString messageIn(const MainWindow& window)
+{
+    const auto* pane = window.findChild<omnidict::ui::EntryPane*>();
+    QStringList words;
+    for (const QLabel* label : pane->message()->findChildren<QLabel*>()) {
+        if (label->isVisibleTo(pane)) {
+            words << label->text();
+        }
+    }
+    return words.join(u'\n');
+}
+
+/// A button that is on screen now; a replaced message is hidden first and deleted later.
+QPushButton* shownButton(const QWidget& window, const QString& name)
+{
+    for (QPushButton* button : window.findChildren<QPushButton*>(name)) {
+        if (button->isVisibleTo(&window)) {
+            return button;
+        }
+    }
+    return nullptr;
 }
 
 /// Stands in for the browser: QDesktopServices hands it the URLs it would open.
@@ -79,11 +119,14 @@ class TestSmoke : public QObject
 private:
     QTemporaryDir m_profile;
     QTemporaryDir m_bundles;
+    std::unique_ptr<omnidict::core::Settings> m_look;
 
 private Q_SLOTS:
     void initTestCase()
     {
         QStandardPaths::setTestModeEnabled(true);
+        m_look = std::make_unique<omnidict::core::Settings>(m_profile.filePath(u"look.ini"_s));
+        omnidict::ui::applyTheme(*qApp, *m_look);
         // More apps from Ktechpit from the bundled catalog only, with no refresh during the tests.
         ktechpit::CatalogConfig config;
         config.hostAppId = u"omnidict"_s;
@@ -95,6 +138,72 @@ private Q_SLOTS:
         QVERIFY(QFile::copy(fixture, m_bundles.filePath(u"sample-en/dict.sqlite"_s)));
     }
 
+    /// The open dictionary is let go of first: Windows does not remove an open file.
+    void removesADictionaryThatIsOpen()
+    {
+        const QString root = m_profile.filePath(u"remove-dicts"_s);
+        const QString older = root + u"/sample-en/2000.01.1/dict.sqlite"_s;
+        const QString newer = root + u"/sample-en/2000.02.1/dict.sqlite"_s;
+        for (const QString& path : {older, newer}) {
+            QVERIFY(QDir().mkpath(QFileInfo(path).path()));
+            QVERIFY(QFile::copy(QString::fromUtf8(OMNIDICT_FIXTURE_BUNDLE), path));
+        }
+        omnidict::core::Settings settings(m_profile.filePath(u"remove.ini"_s));
+        omnidict::services::DictionaryManager manager(root, m_profile.filePath(u"remove-cache"_s),
+                                                      QUrl(u"http://127.0.0.1:9/catalog.json"_s));
+        MainWindow window(settings, manager, {root}, m_profile.filePath(u"remove.sqlite"_s));
+        QSignalSpy ready(&window, &MainWindow::libraryReady);
+        QSignalSpy shown(&window, &MainWindow::entryShown);
+        window.show();
+        QVERIFY(ready.wait());
+        QVERIFY(!QFile::exists(older)); // left by an update while it was open
+        QVERIFY(QFile::exists(newer));
+        window.setQuery(u"book"_s);
+        QVERIFY(shown.wait());
+
+        QSignalSpy failed(&manager, &omnidict::services::DictionaryManager::removeFailed);
+        manager.remove(u"sample-en"_s);
+        QCOMPARE(failed.size(), 0);
+        QVERIFY(!QFile::exists(root + u"/sample-en"_s));
+        QVERIFY(ready.wait());
+        QVERIFY(window.findChild<omnidict::ui::FirstRunPanel*>()->isVisible());
+    }
+
+#ifndef Q_OS_WIN
+    void saysWhenADictionaryCannotBeRemoved()
+    {
+        const QString root = m_profile.filePath(u"kept-dicts"_s);
+        const QString folder = root + u"/sample-en/2000.01.1"_s;
+        QVERIFY(QDir().mkpath(folder));
+        QVERIFY(QFile::copy(QString::fromUtf8(OMNIDICT_FIXTURE_BUNDLE), folder + u"/dict.sqlite"_s));
+        omnidict::core::Settings settings(m_profile.filePath(u"kept.ini"_s));
+        omnidict::services::DictionaryManager manager(root, m_profile.filePath(u"kept-cache"_s),
+                                                      QUrl(u"http://127.0.0.1:9/catalog.json"_s));
+        MainWindow window(settings, manager, {root}, m_profile.filePath(u"kept.sqlite"_s));
+        QSignalSpy ready(&window, &MainWindow::libraryReady);
+        QSignalSpy shown(&window, &MainWindow::entryShown);
+        window.show();
+        QVERIFY(ready.wait());
+
+        QVERIFY(QFile::setPermissions(folder, QFile::ReadOwner | QFile::ExeOwner));
+        const auto writable = qScopeGuard([&folder] {
+            QFile::setPermissions(folder, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        });
+        if (QFileInfo(folder).isWritable()) {
+            QSKIP("running as root");
+        }
+        manager.remove(u"sample-en"_s);
+        QStringList said;
+        for (const QLabel* label : window.findChildren<QLabel*>()) {
+            said << label->text();
+        }
+        QVERIFY(said.join(u'\n').contains(u"could not be removed"_s));
+        QVERIFY(ready.wait());
+        window.setQuery(u"book"_s); // it still works
+        QVERIFY(shown.wait());
+    }
+#endif
+
     void searchOpenStarAndRemember()
     {
         omnidict::core::Settings settings(m_profile.filePath(u"settings.ini"_s));
@@ -104,6 +213,7 @@ private Q_SLOTS:
         MainWindow window(settings, manager, {m_bundles.path()}, m_profile.filePath(u"userdata.sqlite"_s));
         QSignalSpy ready(&window, &MainWindow::libraryReady);
         QSignalSpy shown(&window, &MainWindow::entryShown);
+        window.resize(1024, 640); // wide enough for the list and the entry side by side
         window.show();
         QVERIFY(ready.wait());
 
@@ -117,16 +227,18 @@ private Q_SLOTS:
         QVERIFY(shown.wait());
         QCOMPARE(shown.last().at(1).toString(), u"book"_s);
         const QStringList found = rows(results->model());
-        QCOMPARE(found.mid(0, 4),
-                 (QStringList{u"# Sample English"_s, u"book"_s, u"bookmark"_s, u"bookshelf"_s}));
-        QCOMPARE(found.value(4), u"# Also found in definitions"_s);
-        QVERIFY(star->isEnabled());
-        QVERIFY(!star->isChecked());
+        // One dictionary: no heading with its name (mocks/main.html).
+        QCOMPARE(found.mid(0, 3), (QStringList{u"book"_s, u"bookmark"_s, u"bookshelf"_s}));
+        QCOMPARE(found.value(3), u"# Also found in definitions"_s);
+        const auto* pane = window.findChild<omnidict::ui::EntryPane*>();
+        QTRY_VERIFY(star->isVisible());
+        QVERIFY(!pane->isFavourite());
 
         // Enter confirms it (history), Ctrl+D stars it (favourites).
         QTest::keyClick(search, Qt::Key_Return);
         QTest::keyClick(&window, Qt::Key_D, Qt::ControlModifier);
-        QVERIFY(star->isChecked());
+        QVERIFY(pane->isFavourite());
+        QCOMPARE(star->accessibleName(), u"Remove from favourites"_s);
 
         // An empty search shows what was kept.
         search->clear();
@@ -144,7 +256,10 @@ private Q_SLOTS:
         results->setCurrentIndex(results->model()->index(1, 0));
         QVERIFY(shown.wait());
         QCOMPARE(shown.last().at(1).toString(), u"book"_s);
-        QVERIFY(star->isChecked());
+        QVERIFY(pane->isFavourite());
+        star->click();
+        QVERIFY(!pane->isFavourite());
+        QTRY_COMPARE(rows(results->model()), (QStringList{u"# Recent"_s, u"book"_s}));
     }
 
     void theMainWindowSaysOnceThatTheShortcutHasNoKey()
@@ -171,13 +286,12 @@ private Q_SLOTS:
             window.setGlobalShortcuts(&shortcuts);
             window.show();
             shortcuts.start();
-            QTRY_VERIFY(window.findChild<omnidict::ui::Toast*>() != nullptr);
-            QVERIFY(window.findChild<omnidict::ui::Toast*>()->isVisible());
+            QTRY_COMPARE(topNotes(window).size(), 1);
             QVERIFY(settings.quickLookupNoKeyNoticeShown());
 
             // A key chosen in the desktop's settings closes it.
             portal.changeTrigger(u"Meta+Shift+O"_s);
-            QTRY_VERIFY(window.findChild<omnidict::ui::Toast*>() == nullptr);
+            QTRY_VERIFY(topNotes(window).isEmpty());
             window.setGlobalShortcuts(nullptr);
         }
         {
@@ -190,7 +304,7 @@ private Q_SLOTS:
             shortcuts.start();
             QTRY_COMPARE(shortcuts.state(), omnidict::services::GlobalShortcuts::State::NoKey);
             QCoreApplication::processEvents();
-            QVERIFY(window.findChild<omnidict::ui::Toast*>() == nullptr);
+            QVERIFY(topNotes(window).isEmpty());
             window.setGlobalShortcuts(nullptr);
         }
         qputenv("DBUS_SESSION_BUS_ADDRESS", address);
@@ -215,20 +329,12 @@ private Q_SLOTS:
         QTRY_VERIFY(!quickShown.isEmpty());
         QCOMPARE(quickShown.last().at(1).toString(), u"perhaps"_s);
         QVERIFY(mainShown.isEmpty()); // its own requests: the main window saw none of them
-        if (const QString dir = qEnvironmentVariable("OMNIDICT_GRAB_DIR"); !dir.isEmpty()) {
-            QDir().mkpath(dir);
-            qApp->setPalette(omnidict::ui::paletteFor(omnidict::ui::Tokens::current()));
-            qApp->setStyleSheet(omnidict::ui::styleSheetFor(omnidict::ui::Tokens::current()));
-            QTest::qWait(100);
-            quick->grab().save(dir + u"/quick-lookup.png"_s); // for review against mocks/quick-lookup.html
-        }
 
         // Nothing found: the "did you mean" words are offered.
         auto* field = quick->findChild<QLineEdit*>(u"quickSearch"_s);
-        auto* message = quick->findChild<QLabel*>(u"quickMessage"_s);
         quick->lookUp(u"prehaps"_s);
-        QTRY_VERIFY(message->isVisible());
-        QVERIFY(message->text().contains(u"perhaps"_s));
+        QTRY_VERIFY(shownButton(*quick, u"quickSuggestion"_s) != nullptr);
+        QCOMPARE(shownButton(*quick, u"quickSuggestion"_s)->text(), u"perhaps"_s);
 
         // Enter hands the word to the main window, which comes up with it; the popup closes.
         quick->lookUp(u"serendipity"_s);
@@ -248,44 +354,41 @@ private Q_SLOTS:
                                                       QUrl(u"http://127.0.0.1:9/catalog.json"_s));
         MainWindow window(settings, manager, {m_bundles.path()}, m_profile.filePath(u"pro.sqlite"_s));
         QSignalSpy ready(&window, &MainWindow::libraryReady);
+        window.show();
         QVERIFY(ready.wait());
         auto* proAction = window.findChild<QAction*>(u"proAction"_s);
         QVERIFY(proAction != nullptr);
+        auto* menu = qobject_cast<QMenu*>(proAction->parent());
+        QVERIFY(menu != nullptr);
+        Q_EMIT menu->aboutToShow();
         QVERIFY(!proAction->isVisible()); // every build but the Store's: no Pro at all
 
         omnidict::tests::FakePro pro(omnidict::services::ProStatus::Tier::Free);
         window.setProStatus(&pro);
+        Q_EMIT menu->aboutToShow();
         QVERIFY(proAction->isVisible());
-        QVERIFY(!proAction->icon().pixmap(16).isNull());
+        QVERIFY(proAction->text().endsWith(u"Free"_s));
         QCOMPARE(settings.proNotice(), u"trial-ended"_s);
-        const qsizetype toasts = window.findChildren<omnidict::ui::Toast*>().size();
-        QCOMPARE(toasts, 1);
+        QTRY_COMPARE(topNotes(window).size(), 1);
         Q_EMIT pro.statusChanged(); // a later answer: the line is not shown again
-        QCOMPARE(window.findChildren<omnidict::ui::Toast*>().size(), toasts);
+        QCOMPARE(topNotes(window).size(), 1);
+        topNotes(window).constFirst()->actionButton()->click();
+        QVERIFY(qobject_cast<omnidict::ui::WhatProAddsSheet*>(omnidict::ui::openedSheet(&window)) != nullptr);
+        QVERIFY(topNotes(window).isEmpty());
+        omnidict::ui::openedSheet(&window)->finish(false);
 
         omnidict::ui::QuickLookup* quick = window.quickLookup();
         QSignalSpy quickShown(quick, &omnidict::ui::QuickLookup::entryShown);
         window.showQuickLookup(u"perhaps"_s);
-        auto* message = quick->findChild<QLabel*>(u"quickMessage"_s);
-        QTRY_VERIFY(message->isVisible());
-        QVERIFY(message->text().contains(u"part of Omnidict Pro"_s));
-        QVERIFY(message->text().contains(u"perhaps"_s));
+        QTRY_VERIFY(quick->findChild<QWidget*>(u"quickPro"_s)->isVisible());
         QVERIFY(quickShown.isEmpty());
-        auto* open = quick->findChild<QPushButton*>(u"quickOpen"_s);
-        QCOMPARE(open->text(), u"Look it up in Omnidict"_s);
+        QVERIFY(quick->findChild<QPushButton*>(u"quickFree"_s)->isVisible()); // the free way on
         QVERIFY(quick->findChild<QPushButton*>(u"quickPlan"_s)->isVisible());
-        if (const QString dir = qEnvironmentVariable("OMNIDICT_GRAB_DIR"); !dir.isEmpty()) {
-            QDir().mkpath(dir);
-            qApp->setPalette(omnidict::ui::paletteFor(omnidict::ui::Tokens::current()));
-            qApp->setStyleSheet(omnidict::ui::styleSheetFor(omnidict::ui::Tokens::current()));
-            QTest::qWait(100);
-            quick->grab().save(dir + u"/quick-lookup-free.png"_s); // mocks/pro-prompts.html, Quick lookup
-        }
 
         // With Pro the same popup shows the entry.
         pro.set(omnidict::services::ProStatus::Tier::Pro);
         QTRY_VERIFY(!quickShown.isEmpty());
-        QCOMPARE(open->text(), u"Open in Omnidict"_s);
+        QVERIFY(quick->findChild<QPushButton*>(u"quickOpen"_s)->isVisible());
         QVERIFY(!quick->findChild<QPushButton*>(u"quickPlan"_s)->isVisible());
         quick->close();
     }
@@ -373,21 +476,23 @@ private Q_SLOTS:
         window.show();
         QVERIFY(ready.wait());
 
-        bool checked = false;
-        QTimer::singleShot(0, &window, [&] {
-            QWidget* sheet = QApplication::activeModalWidget();
-            QVERIFY(sheet != nullptr);
-            QCOMPARE(sheet->windowModality(), Qt::WindowModal);
-            window.showQuickLookup(u"perhaps"_s);
-            omnidict::ui::QuickLookup* quick = window.quickLookup();
-            QVERIFY(QTest::qWaitForWindowExposed(quick));
-            QTest::keyClick(quick, Qt::Key_Escape); // reaches the popup: it closes
-            QVERIFY(!quick->isVisible());
-            checked = true;
-            sheet->close();
-        });
         window.showSettings();
-        QVERIFY(checked);
+        tk::ui::Sheet* sheet = omnidict::ui::openedSheet(&window);
+        QVERIFY(sheet != nullptr);
+        window.showQuickLookup(u"perhaps"_s);
+        omnidict::ui::QuickLookup* quick = window.quickLookup();
+        QVERIFY(QTest::qWaitForWindowExposed(quick));
+        QTest::keyClick(quick, Qt::Key_Escape); // reaches the popup: it closes
+        QVERIFY(!quick->isVisible());
+        QCOMPARE(omnidict::ui::openedSheet(&window), sheet);
+
+        // Opening the word in the window puts the sheet away: the entry is what was asked for.
+        window.showQuickLookup(u"perhaps"_s);
+        QSignalSpy shown(&window, &MainWindow::entryShown);
+        QTRY_VERIFY(quick->findChild<QPushButton*>(u"quickOpen"_s)->isVisible());
+        quick->findChild<QPushButton*>(u"quickOpen"_s)->click();
+        QTRY_VERIFY(!shown.isEmpty());
+        QCOMPARE(omnidict::ui::openedSheet(&window), nullptr);
     }
 
     void donateOpensTheDonationPage()
@@ -405,7 +510,7 @@ private Q_SLOTS:
         QDesktopServices::setUrlHandler(u"https"_s, &browser, "open");
         donate->trigger();
         QDesktopServices::unsetUrlHandler(u"https"_s);
-        QCOMPARE(browser.urls, QList<QUrl>{omnidict::ui::AboutDialog::donateUrl()});
+        QCOMPARE(browser.urls, QList<QUrl>{omnidict::ui::donateUrl()});
     }
 
     void moreAppsOpensFromTheMenuAndFromAboutWhichClosesFirst()
@@ -422,53 +527,56 @@ private Q_SLOTS:
         QVERIFY(moreApps != nullptr);
         QVERIFY(!moreApps->icon().pixmap(16).isNull()); // the grid glyph is in the resources
 
-        bool listed = false;
-        QTimer::singleShot(0, &window, [&listed] {
-            auto* list = qobject_cast<omnidict::ui::MoreAppsDialog*>(QApplication::activeModalWidget());
-            listed = list != nullptr;
-            if (list != nullptr) {
-                list->accept();
-            }
-        });
         moreApps->trigger();
-        QVERIFY(listed);
+        QCOMPARE(omnidict::ui::openedSheet(&window)->objectName(), u"moreAppsSheet"_s);
+        omnidict::ui::openedSheet(&window)->finish(false);
 
-        // See all in About: About closes, then the list opens over the main window.
-        listed = false;
-        bool overWindow = false;
-        QTimer::singleShot(0, &window, [&window] {
-            auto* about = qobject_cast<omnidict::ui::AboutDialog*>(QApplication::activeModalWidget());
-            QVERIFY(about != nullptr);
-            window.showMoreApps(u"about"_s, about);
-        });
-        QTimer poll;
-        poll.setInterval(10);
-        connect(&poll, &QTimer::timeout, &window, [&] {
-            auto* list = qobject_cast<omnidict::ui::MoreAppsDialog*>(QApplication::activeModalWidget());
-            if (list == nullptr) {
-                return;
-            }
-            poll.stop();
-            listed = true;
-            overWindow = list->parentWidget() == &window;
-            list->accept();
-        });
-        poll.start();
-        window.showAbout(); // returns once See all has closed About
-        QTRY_VERIFY(listed);
-        QVERIFY(overWindow);
+        // All apps in About: the list takes About's place.
+        window.showAbout();
+        auto* about = qobject_cast<tk::ui::AboutSheet*>(omnidict::ui::openedSheet(&window));
+        QVERIFY(about != nullptr);
+        Q_EMIT about->allAppsRequested();
+        QTRY_COMPARE(omnidict::ui::openedSheet(&window)->objectName(), u"moreAppsSheet"_s);
     }
 
-    void severalKeysShowWithOrBetweenThem()
+    void creditsOpenOverAboutAndComeBackToIt()
     {
-        // KDE lists both keys when the user added one (owner, 1.1.0 edge snap).
-        QWidget parent;
-        QWidget* caps = omnidict::ui::makeKeyCaps(u"Meta+Shift+O, Ctrl+Alt+D"_s, &parent);
-        QStringList texts;
-        for (const QLabel* label : caps->findChildren<QLabel*>(Qt::FindDirectChildrenOnly)) {
-            texts << label->text();
-        }
-        QCOMPARE(texts, (QStringList{u"Meta"_s, u"Shift"_s, u"O"_s, u"or"_s, u"Ctrl"_s, u"Alt"_s, u"D"_s}));
+        omnidict::core::Settings settings(m_profile.filePath(u"credits.ini"_s));
+        omnidict::services::DictionaryManager manager(m_profile.filePath(u"credits-dicts"_s),
+                                                      m_profile.filePath(u"credits-cache"_s),
+                                                      QUrl(u"http://127.0.0.1:9/catalog.json"_s));
+        MainWindow window(settings, manager, {m_bundles.path()}, m_profile.filePath(u"credits.sqlite"_s));
+        window.show();
+        window.showAbout();
+        tk::ui::Sheet* about = omnidict::ui::openedSheet(&window);
+        about->findChild<QPushButton*>(u"creditsButton"_s)->click();
+        tk::ui::Sheet* credits = omnidict::ui::openedSheet(&window);
+        QCOMPARE(credits->objectName(), u"creditsSheet"_s);
+        credits->finish(false);
+        QTRY_COMPARE(omnidict::ui::openedSheet(&window), about);
+    }
+
+    void keysRestWhileASheetIsOpen()
+    {
+        omnidict::core::Settings settings(m_profile.filePath(u"keys.ini"_s));
+        omnidict::services::DictionaryManager manager(m_profile.filePath(u"keys-dicts"_s),
+                                                      m_profile.filePath(u"keys-cache"_s),
+                                                      QUrl(u"http://127.0.0.1:9/catalog.json"_s));
+        MainWindow window(settings, manager, {m_bundles.path()}, m_profile.filePath(u"keys.sqlite"_s));
+        QSignalSpy shown(&window, &MainWindow::entryShown);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        window.setQuery(u"book"_s);
+        QTRY_VERIFY(!shown.isEmpty());
+        window.showSettings();
+        tk::ui::Sheet* sheet = omnidict::ui::openedSheet(&window);
+        QTest::keyClick(&window, Qt::Key_D, Qt::ControlModifier);
+        QVERIFY(!window.findChild<omnidict::ui::EntryPane*>()->isFavourite());
+        QTest::keyClick(&window, Qt::Key_F1);
+        QCOMPARE(omnidict::ui::openedSheet(&window), sheet);
+        sheet->finish(false);
+        QTest::keyClick(&window, Qt::Key_F1);
+        QCOMPARE(omnidict::ui::openedSheet(&window)->objectName(), u"shortcutsSheet"_s);
     }
 
     void withoutATrayNothingChanges()
@@ -485,14 +593,16 @@ private Q_SLOTS:
         QVERIFY(!tray.keepsRunning());
         QVERIFY(!tray.icon()->isVisible());
 
-        omnidict::ui::SettingsDialog dialog(settings, m_profile.path(), &window, nullptr, &tray);
-        auto* keep = dialog.findChild<omnidict::ui::SwitchButton*>(u"keepInTraySwitch"_s);
-        auto* login = dialog.findChild<omnidict::ui::SwitchButton*>(u"startAtLoginSwitch"_s);
+        window.show();
+        window.setTray(&tray);
+        window.showSettings();
+        const tk::ui::Sheet* sheet = omnidict::ui::openedSheet(&window);
+        auto* keep = sheet->findChild<tk::ui::Switch*>(u"keepInTraySwitch"_s);
+        auto* login = sheet->findChild<tk::ui::Switch*>(u"startAtLoginSwitch"_s);
         QVERIFY(keep != nullptr && login != nullptr);
         QVERIFY(!keep->isEnabled() && !keep->isChecked());
         QVERIFY(!login->isEnabled() && !login->isChecked());
 
-        window.show();
         QVERIFY(window.close());
         QVERIFY(!settings.trayNoticeShown());
         QApplication::setQuitOnLastWindowClosed(false);
@@ -530,8 +640,19 @@ private Q_SLOTS:
         listed.clear();
         QTest::keyClicks(search, u"prehaps"_s);
         QTRY_VERIFY(rows(results->model()).contains(u"# Did you mean"_s));
-        QCOMPARE(rows(results->model()).value(2), u"perhaps"_s);
-        QVERIFY(!window.findChild<QToolButton*>(u"favoriteButton"_s)->isEnabled());
+        QCOMPARE(rows(results->model()).value(1), u"perhaps"_s);
+        QVERIFY(!window.findChild<QToolButton*>(u"favoriteButton"_s)->isVisible());
+        QVERIFY(messageIn(window).contains(u"No entry for \"prehaps\""_s));
+        QVERIFY(shownButton(window, u"searchDefinitions"_s) == nullptr); // already did
+
+        // Nothing close: the whole width, and the way out.
+        search->clear();
+        QTest::keyClicks(search, u"zzxqqy"_s);
+        QTRY_VERIFY(shownButton(window, u"clearSearch"_s) != nullptr);
+        QVERIFY(!results->isVisible());
+        shownButton(window, u"clearSearch"_s)->click();
+        QTRY_VERIFY(results->isVisible());
+        QVERIFY(search->text().isEmpty());
 
         // A link inside an entry opens that word; Back returns.
         search->clear();
@@ -558,14 +679,21 @@ private Q_SLOTS:
         QTest::mouseClick(entryArea, Qt::BackButton); // nothing further back: no change
         QTest::qWait(50);
         QCOMPARE(shown.size(), visits);
+
+        // A link to a word no dictionary has says so, and leads back.
+        Q_EMIT window.findChild<omnidict::ui::EntryView*>()->headwordActivated(u"Canis familiaris"_s);
+        QTRY_VERIFY(shownButton(window, u"backToEntry"_s) != nullptr);
+        QVERIFY(messageIn(window).contains(u"No entry for \"Canis familiaris\""_s));
+        QCOMPARE(shownButton(window, u"backToEntry"_s)->text(), u"Back to dictionary"_s);
+        shownButton(window, u"backToEntry"_s)->click();
+        QTRY_VERIFY(shown.size() > visits && shown.last().at(1).toString() == u"dictionary"_s);
     }
 
-    void copiedEntriesKeepLabelsThatAreDrawnAsImages()
+    void copiedEntriesKeepTheirLabelsAndCredit()
     {
         omnidict::ui::EntryView view;
         view.showEntry(u"<p class=\"def\"><span class=\"label\">derogatory</span> scoundrel</p>"_s,
                        u"From a test dictionary."_s);
-        QVERIFY(view.toHtml().contains(u"omnidict-label:0"_s)); // shown as a boxed image
         const QString text = view.plainText();
         QVERIFY(text.contains(u"derogatory scoundrel"_s));
         QVERIFY(text.contains(u"From a test dictionary."_s));
@@ -582,9 +710,11 @@ private Q_SLOTS:
         window.show();
         QVERIFY(ready.wait());
         auto* search = window.findChild<QLineEdit*>(u"search"_s);
-        QCOMPARE(search->placeholderText(), u"Search 1 dictionary"_s);
+        QCOMPARE(search->placeholderText(), u"Search Sample English"_s);
         settings.setDisabledDictionaries({u"sample-en"_s});
         QCOMPARE(search->placeholderText(), u"Switch on a dictionary to search"_s);
+        QTRY_VERIFY(shownButton(window, u"openDictionaries"_s) != nullptr);
+        QVERIFY(!search->isEnabled());
         settings.setDisabledDictionaries({});
         settings.setDictionaryFilter(u"sample-en"_s);
         QCOMPARE(search->placeholderText(), u"Search Sample English"_s);
@@ -614,20 +744,18 @@ private Q_SLOTS:
              .version = u"2026.09.1"_s,
              .entryCount = 1234},
         };
-        const QString html = omnidict::ui::AboutDialog::aboutHtml(dictionaries);
-        QVERIFY(html.contains(u"Xx-English"_s));
+        const QString html = omnidict::ui::creditHtml(dictionaries.constFirst());
         QVERIFY(html.contains(u"Data from Wiktionary &amp; friends"_s));
-        QVERIFY(
-            html.contains(u"<a href=\"https://creativecommons.org/licenses/by-sa/4.0/\">CC-BY-SA-4.0</a>"_s));
-        QVERIFY(omnidict::ui::AboutDialog::aboutHtml({}).contains(u"No dictionaries"_s));
+        QVERIFY(html.contains(u"https://creativecommons.org/licenses/by-sa/4.0/"_s));
+        QVERIFY(html.contains(u"CC-BY-SA-4.0"_s));
         QVERIFY(!html.contains(u"Source"_s)); // a bundle from before schema 3 records none
 
         // The upstream source, named by its site (mocks/about.html note 4).
-        QList<omnidict::services::DictionaryInfo> withSource = dictionaries;
-        withSource[0].sourceUrl = u"https://download.freedict.org/dictionaries/deu-eng/1.9-fd1/src.tar.xz"_s;
-        QVERIFY(omnidict::ui::AboutDialog::aboutHtml(withSource)
-                    .contains(u"Source: <a href=\"https://download.freedict.org/dictionaries/deu-eng/1.9-fd1/"
-                              u"src.tar.xz\">download.freedict.org</a>"_s));
+        omnidict::services::DictionaryInfo withSource = dictionaries.constFirst();
+        withSource.sourceUrl = u"https://download.freedict.org/dictionaries/deu-eng/1.9-fd1/src.tar.xz"_s;
+        const QString sourced = omnidict::ui::creditHtml(withSource);
+        QVERIFY(sourced.contains(withSource.sourceUrl));
+        QVERIFY(sourced.contains(u">download.freedict.org<"_s));
     }
 
     void noDictionariesSaysWhereItLooked()
@@ -641,7 +769,45 @@ private Q_SLOTS:
         QSignalSpy ready(&window, &MainWindow::libraryReady);
         window.show();
         QVERIFY(ready.wait());
-        QVERIFY(!window.findChild<QToolButton*>(u"favoriteButton"_s)->isEnabled());
+        QVERIFY(!window.findChild<QToolButton*>(u"favoriteButton"_s)->isVisible());
+        QVERIFY(window.findChild<QWidget*>(u"firstRun"_s)->isVisible());
+        QCOMPARE(window.findChild<QLineEdit*>(u"search"_s)->placeholderText(),
+                 u"Add a dictionary to start"_s);
+        QTRY_VERIFY(shownButton(window, u"firstRunRetry"_s) != nullptr); // no catalogue here
+    }
+
+    void aSavedWordOfASwitchedOffDictionarySaysSo()
+    {
+        QTemporaryDir bundles;
+        for (const QString& name : {u"sample-en"_s}) {
+            QVERIFY(QDir().mkpath(bundles.filePath(name)));
+            QVERIFY(QFile::copy(m_bundles.filePath(u"sample-en/dict.sqlite"_s),
+                                bundles.filePath(name + u"/dict.sqlite"_s)));
+        }
+        omnidict::core::Settings settings(m_profile.filePath(u"saved.ini"_s));
+        omnidict::services::DictionaryManager manager(m_profile.filePath(u"saved-dicts"_s),
+                                                      m_profile.filePath(u"saved-cache"_s),
+                                                      QUrl(u"http://127.0.0.1:9/catalog.json"_s));
+        const QString data = m_profile.filePath(u"saved.sqlite"_s);
+        MainWindow window(settings, manager, {bundles.path()}, data);
+        QSignalSpy shown(&window, &MainWindow::entryShown);
+        window.show();
+        window.setQuery(u"book"_s);
+        QTRY_VERIFY(!shown.isEmpty());
+        QTest::keyClick(&window, Qt::Key_D, Qt::ControlModifier);
+        auto* pane = window.findChild<omnidict::ui::EntryPane*>();
+        QTRY_VERIFY(pane->isFavourite());
+
+        settings.setDisabledDictionaries({u"sample-en"_s});
+        QTRY_VERIFY(shownButton(window, u"openDictionaries"_s) != nullptr);
+        shownButton(window, u"openDictionaries"_s)->click();
+        tk::ui::Sheet* sheet = omnidict::ui::openedSheet(&window);
+        QVERIFY(sheet != nullptr);
+        auto* on = sheet->findChild<tk::ui::Switch*>(u"dictSwitch_sample-en"_s);
+        QVERIFY(on != nullptr && !on->isChecked());
+        on->click();
+        QVERIFY(settings.disabledDictionaries().isEmpty());
+        QTRY_VERIFY(pane->showsEntry()); // the search that was there runs again
     }
 };
 

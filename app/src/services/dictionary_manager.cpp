@@ -1,6 +1,7 @@
 #include "services/dictionary_manager.h"
 
 #include "core/installer.h"
+#include "core/library.h"
 #include "services/logging.h"
 
 #include <QDir>
@@ -11,7 +12,6 @@
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QStorageInfo>
-#include <QThreadPool>
 
 #include <algorithm>
 
@@ -27,12 +27,35 @@ const QString kCatalogCacheFile = u"catalog.json"_s;
 /// address (the localhost catalogue of a development build) is never used.
 const QString kCatalogSourceFile = u"catalog.source"_s;
 const QString kDownloadsSubdir = u"downloads"_s;
+constexpr int kFirstHttpError = 400;
+constexpr int kRangeNotSatisfiable = 416;
 
 /// A freshly queued download's status: Waiting, nothing received yet.
 DownloadStatus freshStatus(const QString& dictId, qint64 total)
 {
     return DownloadStatus{
         .dictId = dictId, .state = DownloadStatus::Waiting, .received = 0, .total = total, .error = {}};
+}
+
+/// Why a request did not get through, as a sentence; the library's own words go to the log.
+QString networkReason(const QNetworkReply& reply)
+{
+    qCWarning(lcDownloads) << reply.url() << "failed:" << reply.error() << reply.errorString();
+    switch (reply.error()) {
+    case QNetworkReply::HostNotFoundError:
+    case QNetworkReply::TemporaryNetworkFailureError:
+    case QNetworkReply::NetworkSessionFailedError:
+    case QNetworkReply::UnknownNetworkError:
+        return DictionaryManager::tr("No internet connection.");
+    case QNetworkReply::RemoteHostClosedError:
+    case QNetworkReply::OperationCanceledError:
+    case QNetworkReply::UnknownContentError:
+        return DictionaryManager::tr("The connection was lost.");
+    case QNetworkReply::SslHandshakeFailedError:
+        return DictionaryManager::tr("A secure connection could not be made.");
+    default:
+        return DictionaryManager::tr("The server did not answer.");
+    }
 }
 
 } // namespace
@@ -71,6 +94,15 @@ QList<DownloadStatus> DictionaryManager::downloads() const
         }
     }
     return result;
+}
+
+qint64 DictionaryManager::keptBytes(const core::CatalogEntry& entry) const
+{
+    if (m_downloads.contains(entry.dictId)) {
+        return 0;
+    }
+    const QFileInfo part(downloadPartPath(entry));
+    return part.isFile() && part.size() < entry.sizeCompressed ? part.size() : 0;
 }
 
 QString DictionaryManager::catalogCachePath() const
@@ -145,14 +177,14 @@ void DictionaryManager::onCatalogFinished()
     reply->deleteLater();
 
     if (reply->error() != QNetworkReply::NoError) {
-        Q_EMIT catalogFailed(
-            tr("The dictionary catalogue could not be reached: %1").arg(reply->errorString()));
+        Q_EMIT catalogFailed(networkReason(*reply));
         return;
     }
     const QByteArray body = reply->readAll();
     auto parsed = core::parseCatalog(body);
     if (!parsed) {
-        Q_EMIT catalogFailed(tr("The dictionary catalogue could not be read (%1)").arg(parsed.error()));
+        qCWarning(lcDownloads) << "catalog.json is invalid:" << parsed.error();
+        Q_EMIT catalogFailed(tr("The list came back damaged."));
         return;
     }
     m_catalog = parsed.take();
@@ -254,8 +286,8 @@ void DictionaryManager::beginDownload(const QString& dictId)
     }
     if (const qint64 missing = missingSpace(download->entry, existingSize); missing > 0) {
         failDownload(dictId,
-                     tr("Not enough free space: %1 more is needed")
-                         .arg(QLocale().formattedDataSize(missing, 0, QLocale::DataSizeTraditionalFormat)),
+                     tr("Not enough free space: %1 more is needed.")
+                         .arg(QLocale().formattedDataSize(missing, 0, QLocale::DataSizeSIFormat)),
                      /*keepPartial=*/true);
         return;
     }
@@ -264,7 +296,7 @@ void DictionaryManager::beginDownload(const QString& dictId)
     const QIODevice::OpenMode mode =
         existingSize > 0 ? (QIODevice::WriteOnly | QIODevice::Append) : QIODevice::WriteOnly;
     if (!file->open(mode)) {
-        failDownload(dictId, tr("The download could not be saved: %1").arg(file->errorString()),
+        failDownload(dictId, tr("The download could not be saved: %1.").arg(file->errorString()),
                      /*keepPartial=*/true);
         return;
     }
@@ -303,7 +335,7 @@ void DictionaryManager::onReadyRead(const QString& dictId)
         download->reply = nullptr;
         reply->abort();
         reply->deleteLater();
-        failDownload(dictId, tr("The download could not be saved: %1").arg(download->status.error),
+        failDownload(dictId, tr("The download could not be saved: %1.").arg(download->status.error),
                      /*keepPartial=*/false);
         return;
     }
@@ -312,9 +344,12 @@ void DictionaryManager::onReadyRead(const QString& dictId)
 
 bool DictionaryManager::writeAvailable(Download& download)
 {
+    const int status = download.reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    if (status >= kFirstHttpError) {
+        return true; // the server's error page, not the dictionary: what is kept stays as it is
+    }
     if (!download.headerChecked) {
         download.headerChecked = true;
-        const int status = download.reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         // A Range request answered with anything other than 206 means the
         // server ignored it and is sending the whole file again: restart the
         // part file from scratch instead of appending onto stale data.
@@ -369,19 +404,20 @@ void DictionaryManager::onDownloadFinished(const QString& dictId)
     // 500, ...) to a QNetworkReply::NetworkError of their own, which would
     // otherwise take the branch below and report a vaguer message.
     const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-    if (status >= 400) {
-        failDownload(dictId, tr("The server reported an error (%1)").arg(status),
-                     /*keepPartial=*/true);
+    if (status >= kFirstHttpError) {
+        // 416: there is nothing to carry on with after what is kept, so it is of no use.
+        failDownload(dictId, tr("The server reported an error (%1).").arg(status),
+                     /*keepPartial=*/status != kRangeNotSatisfiable);
         return;
     }
     if (reply->error() != QNetworkReply::NoError) {
-        failDownload(dictId, tr("The download stopped: %1").arg(reply->errorString()),
+        failDownload(dictId, networkReason(*reply),
                      /*keepPartial=*/true);
         return;
     }
 
     if (!saved) {
-        failDownload(dictId, tr("The download could not be saved: %1").arg(download->status.error),
+        failDownload(dictId, tr("The download could not be saved: %1.").arg(download->status.error),
                      /*keepPartial=*/false);
         return;
     }
@@ -395,7 +431,7 @@ void DictionaryManager::onDownloadFinished(const QString& dictId)
     const core::CatalogEntry entry = download->entry;
     const QString root = m_dictionariesRoot;
     DictionaryManager* self = this;
-    QThreadPool::globalInstance()->start([self, dictId, partPath, entry, root]() {
+    m_installs.start([self, dictId, partPath, entry, root]() {
         const core::Result<QString> result = core::installBundle(partPath, entry, root);
         QFile::remove(partPath);
         QMetaObject::invokeMethod(
@@ -418,12 +454,12 @@ bool DictionaryManager::receivedWhole(Download& download, const QNetworkReply& r
     bool announced = false;
     const qint64 length = reply.header(QNetworkRequest::ContentLengthHeader).toLongLong(&announced);
     if (announced && download.resumeOffset + length == download.status.received) {
-        failDownload(dictId, tr("This dictionary was updated on the server; try again"),
+        failDownload(dictId, tr("This dictionary was updated on the server. Try again."),
                      /*keepPartial=*/false);
         refreshCatalog(/*force=*/true);
         return false;
     }
-    failDownload(dictId, tr("The download ended early; try again"), /*keepPartial=*/true);
+    failDownload(dictId, tr("The connection was lost."), /*keepPartial=*/true);
     return false;
 }
 
@@ -442,20 +478,20 @@ void DictionaryManager::onInstallFinished(const QString& dictId, const core::Res
             // All of it arrived, the size is right, the contents are not the catalogue's:
             // the rolling release replaced the file (ADR-016) since the catalogue was read.
             // Read the catalogue again so Retry fetches the new file with its new checksum.
-            failDownload(dictId, tr("This dictionary was updated on the server; try again"),
+            failDownload(dictId, tr("This dictionary was updated on the server. Try again."),
                          /*keepPartial=*/false);
             refreshCatalog(/*force=*/true);
             return;
         }
         if (detail.contains(u"size mismatch"_s)) {
-            message = tr("The file did not match the catalogue (size)");
+            message = tr("The downloaded file was not complete.");
         } else if (detail.contains(u"dict_id mismatch"_s) || detail.contains(u"version mismatch"_s)) {
-            message = tr("The downloaded file did not match the catalogue entry");
+            message = tr("The downloaded file was not the one in the catalogue.");
         } else if (detail.contains(u"cannot write"_s) || detail.contains(u"cannot create"_s)) {
             // The system's reason ends the detail; the path stays in the log.
-            message = tr("The dictionary could not be unpacked: %1").arg(detail.section(u": "_s, -1));
+            message = tr("The dictionary could not be unpacked: %1.").arg(detail.section(u": "_s, -1));
         } else {
-            message = tr("The dictionary could not be installed (%1)").arg(detail);
+            message = tr("The dictionary could not be installed (%1).").arg(detail);
         }
         failDownload(dictId, message, /*keepPartial=*/false);
         return;
@@ -480,6 +516,7 @@ void DictionaryManager::failDownload(const QString& dictId, const QString& messa
     }
     download->status.state = DownloadStatus::Failed;
     download->status.error = message;
+    download->status.resumable = keepPartial && QFileInfo(downloadPartPath(download->entry)).size() > 0;
     qCWarning(lcDownloads) << dictId << "failed:" << message;
     Q_EMIT downloadChanged(download->status);
     startQueuedDownloads();
@@ -502,20 +539,29 @@ void DictionaryManager::cancel(const QString& dictId)
         download->file->close();
     }
     // The partial file on disk is kept: a later install() call resumes it.
+    Q_EMIT cancelled(dictId);
     Q_EMIT downloadsChanged();
     startQueuedDownloads();
 }
 
 void DictionaryManager::remove(const QString& dictId)
 {
-    auto result = core::removeInstalled(dictId, m_dictionariesRoot);
-    if (!result) {
-        qCWarning(lcDownloads) << "cannot remove" << dictId << ":" << result.error();
+    if (!QDir(m_dictionariesRoot).exists(dictId)) {
         return;
     }
-    if (result.value()) {
-        Q_EMIT removed(dictId);
+    Q_EMIT aboutToRemove(dictId);
+    const auto result = core::removeInstalled(dictId, m_dictionariesRoot);
+    if (!result) {
+        qCWarning(lcDownloads) << "cannot remove" << dictId << ":" << result.error();
+        Q_EMIT removeFailed(dictId);
+        return;
     }
+    Q_EMIT removed(dictId);
+}
+
+void DictionaryManager::removeOlderVersions(const QString& openPath)
+{
+    core::removeOlderVersions(openPath, m_dictionariesRoot);
 }
 
 } // namespace omnidict::services

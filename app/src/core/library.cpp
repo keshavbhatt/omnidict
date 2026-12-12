@@ -94,4 +94,21 @@ const Bundle* Library::find(const QString& dictId) const
     return it != m_bundles.cend() ? &*it : nullptr;
 }
 
+void removeOlderVersions(const QString& openPath, const QString& dictionariesRoot)
+{
+    const QDir openVersion = QFileInfo(openPath).dir();
+    QDir dictDir = openVersion;
+    if (!dictDir.cdUp() || QFileInfo(dictDir.path()).dir() != QDir(dictionariesRoot)) {
+        return; // a dictionary opened from elsewhere (--bundles)
+    }
+    const QStringList versions = dictDir.entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks);
+    for (const QString& version : versions) {
+        QDir dir(dictDir.filePath(version));
+        if (versionLess(version, openVersion.dirName()) && dir.exists(kBundleFile) &&
+            !dir.removeRecursively()) {
+            qCWarning(lcBundle) << "cannot remove the older version" << dir.path();
+        }
+    }
+}
+
 } // namespace omnidict::core

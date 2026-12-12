@@ -6,12 +6,12 @@ namespace omnidict::models {
 
 namespace {
 
-/// "Spanish-English (Wiktionary)" as the name and the muted part after it.
+/// "Spanish - English (Wiktionary)" as the name and its provider.
 std::pair<QString, QString> splitName(const QString& name)
 {
     const qsizetype open = name.lastIndexOf(u" ("_s);
     if (open > 0 && name.endsWith(u')')) {
-        return {name.left(open), name.mid(open + 1)};
+        return {name.left(open), name.mid(open + 2).chopped(1)};
     }
     return {name, QString()};
 }
@@ -68,12 +68,7 @@ void ResultsModel::rebuild()
 {
     beginResetModel();
     m_rows.clear();
-    m_noHeadwordMatches = m_results.headwords.isEmpty();
-    if (m_noHeadwordMatches) {
-        m_rows.append({.kind = RowKind::Note,
-                       .text = m_dictionaryCount == 1
-                                   ? tr("No headword matches in 1 dictionary")
-                                   : tr("No headword matches in %1 dictionaries").arg(m_dictionaryCount)});
+    if (m_results.headwords.isEmpty()) {
         appendSuggestions();
     } else {
         appendGroups(m_results.headwords);
@@ -87,7 +82,6 @@ void ResultsModel::setSaved(const QList<core::SavedEntry>& recent, const QList<c
     beginResetModel();
     m_rows.clear();
     m_results = {};
-    m_noHeadwordMatches = false;
     const auto appendSection = [this](const QString& title, const QList<core::SavedEntry>& entries,
                                       bool starred, Action action, const QString& actionText) {
         if (entries.isEmpty()) {
@@ -105,6 +99,9 @@ void ResultsModel::setSaved(const QList<core::SavedEntry>& recent, const QList<c
     };
     appendSection(tr("Favourites"), favorites, true, Action::None, {});
     appendSection(tr("Recent"), recent, false, Action::ClearHistory, tr("Clear"));
+    if (m_rows.isEmpty()) {
+        m_rows.append({.kind = RowKind::Note, .text = tr("Words you open or star are listed here.")});
+    }
     endResetModel();
 }
 
@@ -113,7 +110,6 @@ void ResultsModel::clear()
     beginResetModel();
     m_rows.clear();
     m_results = {};
-    m_noHeadwordMatches = false;
     endResetModel();
 }
 
@@ -138,8 +134,11 @@ ResultsModel::Row ResultsModel::entryRow(const QString& dictId, const core::Entr
 void ResultsModel::appendGroups(const QList<core::ResultGroup>& groups)
 {
     for (const core::ResultGroup& group : groups) {
-        const auto [name, detail] = splitName(group.dictName);
-        m_rows.append({.kind = RowKind::Dictionary, .text = name, .dictId = group.dictId, .detail = detail});
+        if (m_dictionaryCount > 1) {
+            const auto [name, detail] = splitName(group.dictName);
+            m_rows.append(
+                {.kind = RowKind::Dictionary, .text = name, .dictId = group.dictId, .detail = detail});
+        }
         for (const core::EntryPreview& entry : group.rows) {
             m_rows.append(entryRow(group.dictId, entry, entry.preview));
         }
@@ -157,7 +156,9 @@ void ResultsModel::appendSuggestions()
                        .text = word.entry.headword,
                        .dictId = word.dictId,
                        .entryId = word.entry.id,
-                       .preview = word.dictName + u": "_s + word.entry.preview,
+                       .preview = m_dictionaryCount > 1
+                                      ? splitName(word.dictName).first + u": "_s + word.entry.preview
+                                      : word.entry.preview,
                        .favorite = isFavorite(word.dictId, word.entry.headword)});
     }
 }
@@ -169,25 +170,21 @@ void ResultsModel::appendDefinitions()
         total += group.rows.size();
     }
     if (total == 0) {
-        if (m_noHeadwordMatches) {
-            m_rows.append({.kind = RowKind::Section, .text = tr("Also found in definitions")});
-            m_rows.append({.kind = RowKind::Note, .text = tr("None")});
-        }
         return;
     }
     const bool collapse = !m_definitionsExpanded && total > kCollapsedDefinitions;
     m_rows.append({.kind = RowKind::Section,
                    .text = tr("Also found in definitions"),
                    .action = collapse ? Action::ShowAllDefinitions : Action::None,
-                   .actionText = collapse ? tr("Show %1").arg(total) : QString()});
+                   .actionText = collapse ? tr("Show all %1").arg(total) : QString()});
     qsizetype shown = 0;
     for (const core::ResultGroup& group : std::as_const(m_results.definitions)) {
-        const QString name = splitName(group.dictName).first;
+        const QString name = m_dictionaryCount > 1 ? splitName(group.dictName).first + u": "_s : QString();
         for (const core::EntryPreview& entry : group.rows) {
             if (collapse && shown == kCollapsedDefinitions) {
                 return;
             }
-            m_rows.append(entryRow(group.dictId, entry, name + u": "_s + entry.preview));
+            m_rows.append(entryRow(group.dictId, entry, name + entry.preview));
             ++shown;
         }
     }

@@ -38,6 +38,11 @@ void LookupService::openLibrary(const QStringList& roots)
     Q_EMIT libraryOpened(dictionaries, m_library->problems());
 }
 
+void LookupService::closeLibrary()
+{
+    m_library = std::make_unique<core::Library>();
+}
+
 void LookupService::openUserData(const QString& path)
 {
     auto data = core::UserData::open(path);

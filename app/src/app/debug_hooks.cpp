@@ -1,7 +1,11 @@
 #include "app/debug_hooks.h"
 
 #include "services/dictionary_manager.h"
+#include "services/pro_status.h"
+#include "tk/ui/style.h"
 #include "ui/main_window.h"
+#include "ui/settings_sheet.h"
+#include "ui/sheets.h"
 
 #include <QApplication>
 #include <QHash>
@@ -58,7 +62,7 @@ void installWhenListed(ui::MainWindow& window, services::DictionaryManager& mana
     });
 }
 
-/// OMNIDICT_DEBUG_OPEN names a sheet: grab it from inside its own modal loop, then quit.
+/// OMNIDICT_DEBUG_OPEN names a sheet: grab the window with it open, then quit.
 /// A catalogue still being read (the Dictionaries sheet on a fresh profile) is waited for,
 /// so the grab shows the list rather than "Refreshing...". True when it named a sheet.
 bool grabSheet(ui::MainWindow& window, services::DictionaryManager& manager, const QString& sheet,
@@ -68,11 +72,14 @@ bool grabSheet(ui::MainWindow& window, services::DictionaryManager& manager, con
     const QHash<QString, Open> sheets = {
         {u"about"_s, [](ui::MainWindow& w) { w.showAbout(); }},
         {u"settings"_s, [](ui::MainWindow& w) { w.showSettings(); }},
+        {u"settings-quick"_s, [](ui::MainWindow& w) { w.showSettings(ui::SettingsSheet::QuickLookup); }},
+        {u"settings-look"_s, [](ui::MainWindow& w) { w.showSettings(ui::SettingsSheet::Appearance); }},
         {u"shortcuts"_s, [](ui::MainWindow& w) { w.showShortcuts(); }},
         {u"whatsnew"_s, [](ui::MainWindow& w) { w.showWhatsNew(); }},
-        {u"bugreport"_s, [](ui::MainWindow& w) { w.showBugReport(); }},
-        {u"moreapps"_s, [](ui::MainWindow& w) { w.showMoreApps(u"menu"_s, &w); }},
-        {u"pro"_s, [](ui::MainWindow& w) { w.showPro(); }},
+        {u"report"_s, [](ui::MainWindow& w) { w.showReport(); }},
+        {u"moreapps"_s, [](ui::MainWindow& w) { w.showMoreApps(u"menu"_s); }},
+        {u"account"_s, [](ui::MainWindow& w) { w.showAccount(); }},
+        {u"pro"_s, [](ui::MainWindow& w) { w.showWhatProAdds(services::ProStatus::Source::Sheet); }},
         {u"dictionaries"_s, [](ui::MainWindow& w) { w.showDictionaries(); }},
         {u"available"_s, [](ui::MainWindow& w) { w.showDictionaries(true); }},
     };
@@ -80,9 +87,9 @@ bool grabSheet(ui::MainWindow& window, services::DictionaryManager& manager, con
         return false;
     }
     const Open open = sheets.value(sheet);
-    const auto grab = [grabPath] {
-        QWidget* dialog = QApplication::activeModalWidget();
-        const bool saved = dialog != nullptr && (grabPath.isEmpty() || dialog->grab().save(grabPath));
+    const auto grab = [&window, grabPath] {
+        const bool shown = ui::openedSheet(&window) != nullptr;
+        const bool saved = shown && (grabPath.isEmpty() || window.grab().save(grabPath));
         QCoreApplication::exit(saved ? 0 : kGrabFailedExit);
     };
     QObject::connect(
@@ -135,6 +142,12 @@ void installDebugHooks(ui::MainWindow& window, services::DictionaryManager& mana
     const QString install = qEnvironmentVariable("OMNIDICT_DEBUG_INSTALL");
     if (!install.isEmpty()) {
         installWhenListed(window, manager, install);
+    }
+    if (const QString theme = qEnvironmentVariable("OMNIDICT_DEBUG_THEME"); !theme.isEmpty()) {
+        tk::ui::setTheme(theme == u"dark" ? tk::ui::Theme::Dark : tk::ui::Theme::Light);
+    }
+    if (const int percent = qEnvironmentVariableIntValue("OMNIDICT_DEBUG_TEXT"); percent > 0) {
+        tk::ui::setTextSize(percent / 100.0);
     }
     const QString size = qEnvironmentVariable("OMNIDICT_DEBUG_WINDOW_SIZE");
     const QStringList parts = size.split(u'x');

@@ -2,6 +2,7 @@
 
 #include <QList>
 #include <QString>
+#include <QStringList>
 
 namespace omnidict::core {
 
@@ -23,5 +24,21 @@ struct ChangelogRelease
 /// link-reference lines (`[1.0.0]: https://...`) are dropped. Empty when the
 /// version has no section. Pure, tested.
 [[nodiscard]] QString changelogSection(const QString& markdown, const QString& version);
+
+/// One `### ` group of a changelog section, each list item joined onto one line.
+struct ChangelogGroup
+{
+    QString title; ///< "Added", "Changed", "Fixed"
+    QStringList items;
+};
+
+/// A changelog section for the What's new sheet, as plain words: the paragraphs before the
+/// first `### ` heading, then each group. Pure, tested.
+struct ChangelogNotes
+{
+    QStringList lead;
+    QList<ChangelogGroup> groups;
+};
+[[nodiscard]] ChangelogNotes changelogNotes(const QString& section);
 
 } // namespace omnidict::core

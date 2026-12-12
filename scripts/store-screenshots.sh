@@ -4,8 +4,9 @@
 #
 #   scripts/store-screenshots.sh            # writes screenshots/store/*.png
 #
-# Needs the dictionaries below in pipeline/out (make build DICT=...) and uv for Pillow. The
-# catalogue shot reads the published catalogue (the app's default), so it shows the real one.
+# The dictionaries are the published ones, installed by the app itself into a cache of their own
+# (about 1.6 GB, kept for the next time). The catalogue shot reads the published catalogue, so it
+# shows the real one.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -15,14 +16,21 @@ trap 'rm -rf "$work"' EXIT
 size=1200x760
 mkdir -p "$out"
 
-# bundles <dir> <dict_id>...: a directory of links to the named built dictionaries.
+cache="${XDG_CACHE_HOME:-$HOME/.cache}/omnidict-screenshots"
+
+# bundles <dir> <dict_id>...: a directory of links to the named dictionaries, installed first.
 bundles() {
     local dir=$1
     shift
     mkdir -p "$dir"
     for id in "$@"; do
-        [ -f "$root/pipeline/out/$id/dict.sqlite" ] || { echo "missing pipeline/out/$id: build it first" >&2; exit 1; }
-        ln -s "$root/pipeline/out/$id" "$dir/$id"
+        if [ ! -d "$cache/dictionaries/$id" ]; then
+            echo "installing $id" >&2
+            env -u OMNIDICT_CATALOG_URL QT_QPA_PLATFORM=offscreen OMNIDICT_DEBUG_INSTALL="$id" \
+                "$root/scripts/dev-run.sh" -- --profile "$cache" >/dev/null 2>&1 ||
+                { echo "cannot install $id" >&2; exit 1; }
+        fi
+        ln -s "$cache/dictionaries/$id" "$dir/$id"
     done
 }
 
@@ -50,25 +58,10 @@ bundles "$work/cjk" jmdict-ja-en cedict-zh-en kengdic-ko-en
 shot lookup 1 "$work/english" OMNIDICT_DEBUG_QUERY=book
 shot suggestions 1 "$work/english" OMNIDICT_DEBUG_QUERY=dictionery
 shot dark 2 "$work/cjk" OMNIDICT_DEBUG_QUERY=水
-shot catalogue-sheet 1 "$work/english" OMNIDICT_DEBUG_OPEN=available
+shot catalogue 1 "$work/english" OMNIDICT_DEBUG_OPEN=available
 
 cp "$work/lookup.png" "$out/00-lookup.png"
+cp "$work/catalogue.png" "$out/01-catalogue.png"
 cp "$work/suggestions.png" "$out/02-suggestions.png"
 cp "$work/dark.png" "$out/03-dark.png"
-# The Dictionaries sheet is a window of its own: shown over the dimmed main window, as on screen.
-uv run --no-project --with pillow python - "$work/lookup.png" "$work/catalogue-sheet.png" "$out/01-catalogue.png" <<'EOF'
-import sys
-from PIL import Image, ImageDraw, ImageFilter
-
-main = Image.open(sys.argv[1]).convert("RGBA")
-sheet = Image.open(sys.argv[2]).convert("RGBA")
-target = sys.argv[3]
-canvas = Image.alpha_composite(main, Image.new("RGBA", main.size, (0, 0, 0, 110)))
-x, y = (main.width - sheet.width) // 2, (main.height - sheet.height) // 2
-shadow = Image.new("RGBA", main.size, (0, 0, 0, 0))
-ImageDraw.Draw(shadow).rounded_rectangle((x, y + 10, x + sheet.width, y + sheet.height + 10), 12, fill=(0, 0, 0, 120))
-canvas = Image.alpha_composite(canvas, shadow.filter(ImageFilter.GaussianBlur(18)))
-canvas.alpha_composite(sheet, (x, y))
-canvas.convert("RGB").save(target)
-EOF
 ls -l "$out"

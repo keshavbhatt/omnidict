@@ -31,30 +31,15 @@ SPDX-FileCopyrightText = "2026 Lucide Icons and Contributors"
 SPDX-License-Identifier = "ISC"
 
 [[annotations]]
-path = [
-    "app/src/resources/icons/ui/alert.svg",
-    "app/src/resources/icons/ui/back.svg",
-    "app/src/resources/icons/ui/check.svg",
-    "app/src/resources/icons/ui/clock.svg",
-    "app/src/resources/icons/ui/down.svg",
-    "app/src/resources/icons/ui/download.svg",
-    "app/src/resources/icons/ui/external.svg",
-    "app/src/resources/icons/ui/forward.svg",
-    "app/src/resources/icons/ui/heart.svg",
-    "app/src/resources/icons/ui/info.svg",
-    "app/src/resources/icons/ui/more.svg",
-    "app/src/resources/icons/ui/power.svg",
-    "app/src/resources/icons/ui/search.svg",
-    "app/src/resources/icons/ui/trash.svg",
-    "app/src/resources/icons/ui/x.svg"
-]
+path = "app/src/resources/icons/ui/power.svg"
 precedence = "override"
 SPDX-FileCopyrightText = ["2026 Lucide Icons and Contributors", "2013-present Cole Bemis"]
 SPDX-License-Identifier = "ISC AND MIT"
 
-# The mocks embed Lucide glyph paths in their helper script.
+# The mocks embed Lucide glyph paths in their helper scripts: v1 is the set before the design
+# system, ds the design system's mock kit, od Omnidict's own screens.
 [[annotations]]
-path = "DOCS/mocks/mock.js"
+path = ["DOCS/mocks/v1/mock.js", "DOCS/mocks/ds/icons.js", "DOCS/mocks/od/icons.js"]
 precedence = "override"
 SPDX-FileCopyrightText = ["2026 Keshav Bhatt (Ktechpit)", "2026 Lucide Icons and Contributors"]
 SPDX-License-Identifier = "GPL-3.0-or-later AND ISC"
@@ -66,3 +51,17 @@ path = "app/src/modules/KtechpitApps/**"
 precedence = "override"
 SPDX-FileCopyrightText = "2026 Keshav Bhatt (Ktechpit)"
 SPDX-License-Identifier = "MIT"
+
+# ktechpit-style, the studio's design system, the owner's MIT module, a subtree of
+# github.com/keshavbhatt/ktechpit-style (ADR-026); its glyphs are Lucide's.
+[[annotations]]
+path = "libs/ktechpit-style/**"
+precedence = "override"
+SPDX-FileCopyrightText = "2026 Keshav Bhatt (Ktechpit)"
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = "libs/ktechpit-style/resources/icons/**"
+precedence = "override"
+SPDX-FileCopyrightText = ["2026 Lucide Icons and Contributors", "2013-present Cole Bemis"]
+SPDX-License-Identifier = "ISC AND MIT"

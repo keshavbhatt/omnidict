@@ -14,6 +14,74 @@ Newest first. One entry per working session.
 | M5 Packaging | done: desktop file, metainfo, snap (built in CI), Flatpak manifest, snap and release workflows, store screenshots (ADR-017); AppImage workflow (ADR-018, owner 2026-09-30), not yet run |
 | M6 Web app | todo |
 
+## 2026-12-12 - Design system, second half: the app
+
+- The app is drawn with `ktechpit-style` (ADR-026), on the branch `design-system`, local only. The
+  app's own style, theme, icons and dialogs are deleted. Quick lookup, the tray and the Microsoft
+  Store's Account and Pro screens are ported too; that variant builds and passes its tests on Linux.
+- New in the app because the mocks have it: Undo for Clear history, time left on downloads,
+  Continue for a kept download, a question before quitting during one, the details put into a
+  problem report, a Turn off button for the recorded shortcut (Windows), and on Free the filter
+  switches to the dictionary that is picked.
+- Checked: 21 test programs, warnings as errors, clang-format and clang-tidy at the CI's versions.
+  `tst_guards` walks 56 states in five looks (light, dark, 125%, 150%, 600 by 560) and finds
+  nothing. Every state was looked at in light; dark, 150% and narrow were sampled; the app was
+  also run on the Simple English Wiktionary.
+- Fixed while looking: catalogue rows squeezed to one line's height, a second scroll bar in
+  Settings in a low window, a scroll bar with nothing to scroll, the shortcut field cut off in a
+  narrow window, Pro lines piling up, and the focus landing on the Dictionaries button at first
+  start.
+- After the owner's look: in dark the list and the entry swapped shades, so the entry is the darker
+  side, and the header, About and Account show the app's real icon. Mocks changed to match. The
+  module gained what it needed for that (`brandMark` and `IconTile` take a picture) and was pulled
+  from the local repository: its commits are not pushed yet.
+- The pull also made Settings give way in a low window, so our own `SheetHeight` is gone. It widened
+  Settings' side list, which cut off controls in a narrow window: they go under their words there,
+  and `tst_guards` now finds content cut off at the side.
+- Differs from the mocks: What's new has the module's gift icon in About and sparkles in the menu.
+- Wanted in the module: a two-line `ListRow` keeps its height (its least height is one line's); a
+  `Switch` without words keeps no room for them; `NoteBox`
+  keeps its icon on the first line with rich text at larger sizes (the one fault `tst_guards`
+  skips); the separators of a menu with a Pro mark reach its edge; the glyphs library, power and
+  a filled star, and a button icon in a colour of its own; an email button in Report a problem; a
+  name of the app's own for the notices link in About; a splitter; extra content in EmptyState;
+  `compile_commands.json` out of its repository.
+- Waits for the owner: a look at the app on the desktop (tray, quick lookup's shortcut and Wayland
+  are not covered headlessly), new store screenshots, then the release.
+
+## 2026-12-12 - Design system, first half: the mocks (approved)
+
+- Owner: the next version moves Omnidict onto `ktechpit-style`, after Transcriber. Branch
+  `design-system`. No app code is changed yet.
+- The approved mocks moved to `DOCS/mocks/v1/`. All screens are redrawn with the system's mock kit
+  in `DOCS/mocks/` (24 pages, `python3 DOCS/mocks/build.py`), all marked Unapproved. Newly drawn:
+  the narrow window, every dictionary switched off, downloads that run, wait and fail, no
+  internet, quick lookup without a word or a match, and the shared Account sheets (Windows).
+- Checked: `DOCS/mocks/od/check.sh` (light and dark, 10 and 13 pt, 150%, 1280 and 1024 wide) reports
+  only open menus covering what is under them; `node DOCS/mocks/ds/check-contrast.js` finds no
+  failing pair.
+- UX audit of the mocks (owner asked): every state and the journeys, read against the app's code.
+  Fixed in the mocks: the dictionary filter folded to the same icon as Dictionaries and hid the
+  choice; states that contradicted the window behind them; Search definitions offered when they
+  were searched already. Drawn because the app has them: installing, an update offered in the
+  catalogue or failed, the shortcut turned off, Check again at work and failing, a sheet in the
+  narrow window.
+- Flaws the audit found in 1.2.0 itself, fixed in the mocks, to fix in the code with the second
+  half: only Backspace turns the Windows shortcut off; the
+  problem report asks the person to paste what the app could put in; "History cleared" shows
+  behind Settings; a failed Check again says nothing; on Free the filter says All dictionaries.
+- Second audit, a fresh pass over every state and journey (owner asked). Newly drawn: quitting
+  during a download, a download kept after a restart, not enough space, an old catalogue without
+  internet, a saved word whose dictionary is gone, one dictionary switched off, and on Free the
+  filter and a new dictionary. A download's size on disk is told before it starts. The mocks now
+  agree on one set of dictionaries and sizes.
+- **Approved 2026-12-12.** Owner: "review and approve the mocks, to me they look fine. and build
+  the application". The three open notes were answered yes and are in the design system too: links
+  inside an entry are underlined only on hover and focus, the window may be narrower than 960, the
+  entry text size is in percent.
+- Needed in the module before the code: icons library, power, clock and a filled star; an email
+  button in Report a problem; a name of the app's own for the Legal notices link.
+
 ## 2026-11-18 - Omnidict live on the Microsoft Store
 
 - Owner: certification passed and Omnidict is public on the Microsoft Store

@@ -21,7 +21,8 @@ private Q_SLOTS:
     {
         const Settings settings(iniPath(u"defaults"_s));
         QCOMPARE(settings.theme(), Theme::System);
-        QCOMPARE(settings.entryTextSize(), Settings::kDefaultEntryTextSize);
+        QCOMPARE(settings.entryTextPercent(), 100);
+        QCOMPARE(settings.textSize(), 1.0);
         QVERIFY(settings.showBestMatch());
         QVERIFY(settings.searchDefinitions());
         QVERIFY(settings.suggestSpellings());
@@ -40,7 +41,8 @@ private Q_SLOTS:
         {
             Settings settings(iniPath(u"restart"_s));
             settings.setTheme(Theme::Dark);
-            settings.setEntryTextSize(18);
+            settings.setEntryTextPercent(120);
+            settings.setTextSize(1.25);
             settings.setSuggestSpellings(false);
             settings.setDictionaryFilter(u"wikt-es-en"_s);
             settings.setWhatsNewSeenVersion(u"0.1.0"_s);
@@ -51,7 +53,8 @@ private Q_SLOTS:
         }
         const Settings settings(iniPath(u"restart"_s));
         QCOMPARE(settings.theme(), Theme::Dark);
-        QCOMPARE(settings.entryTextSize(), 18);
+        QCOMPARE(settings.entryTextPercent(), 120);
+        QCOMPARE(settings.textSize(), 1.25);
         QVERIFY(!settings.suggestSpellings());
         QCOMPARE(settings.dictionaryFilter(), u"wikt-es-en"_s);
         QCOMPARE(settings.whatsNewSeenVersion(), u"0.1.0"_s);
@@ -101,12 +104,38 @@ private Q_SLOTS:
     void textSizeIsClamped()
     {
         Settings settings(iniPath(u"size"_s));
-        QSignalSpy size(&settings, &Settings::entryTextSizeChanged);
-        settings.setEntryTextSize(1000);
-        QCOMPARE(settings.entryTextSize(), Settings::kMaxEntryTextSize);
-        settings.setEntryTextSize(1);
-        QCOMPARE(settings.entryTextSize(), Settings::kMinEntryTextSize);
+        QSignalSpy size(&settings, &Settings::entryTextPercentChanged);
+        settings.setEntryTextPercent(1000);
+        QCOMPARE(settings.entryTextPercent(), Settings::kMaxEntryTextPercent);
+        settings.setEntryTextPercent(1);
+        QCOMPARE(settings.entryTextPercent(), Settings::kMinEntryTextPercent);
         QCOMPARE(size.size(), 2);
+        settings.setTextSize(9);
+        QCOMPARE(settings.textSize(), 1.5);
+        settings.setTextSize(0.2);
+        QCOMPARE(settings.textSize(), 1.0);
+    }
+
+    void aSizeInPixelsCarriesOverAsAPercentage()
+    {
+        const QString path = iniPath(u"pixels"_s);
+        {
+            QFile file(path);
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            file.write("[appearance]\nentryTextSize=16\n");
+        }
+        {
+            Settings settings(path);
+            QCOMPARE(settings.entryTextPercent(), 107);
+            // The keys go to whole steps from there.
+            settings.stepEntryText(1);
+            QCOMPARE(settings.entryTextPercent(), 110);
+            settings.stepEntryText(-1);
+            QCOMPARE(settings.entryTextPercent(), 100);
+        }
+        // Back at 100% the old pixels do not return.
+        const Settings settings(path);
+        QCOMPARE(settings.entryTextPercent(), 100);
     }
 
     void aDamagedThemeFallsBackToSystem()
@@ -115,11 +144,12 @@ private Q_SLOTS:
         {
             QFile file(path);
             QVERIFY(file.open(QIODevice::WriteOnly));
-            file.write("[appearance]\ntheme=42\nentryTextSize=9999\n");
+            file.write("[appearance]\ntheme=42\nentryTextSize=9999\ntextSize=large\n");
         }
         const Settings settings(path);
         QCOMPARE(settings.theme(), Theme::System);
-        QCOMPARE(settings.entryTextSize(), Settings::kMaxEntryTextSize);
+        QCOMPARE(settings.entryTextPercent(), Settings::kMaxEntryTextPercent);
+        QCOMPARE(settings.textSize(), 1.0);
     }
 };
 
