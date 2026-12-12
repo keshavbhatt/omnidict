@@ -83,6 +83,7 @@ parts:
       - libsqlite3-dev
       - libzstd-dev
       - libicu-dev
+      - libxkbcommon-dev # ktechpit-style uses Qt's private GUI package, which asks for it
     cmake-parameters:
       - -DCMAKE_BUILD_TYPE=Release
       - -DCMAKE_INSTALL_PREFIX=/usr

@@ -3,7 +3,7 @@
 All notable changes to Omnidict. The format follows [Keep a Changelog](https://keepachangelog.com/);
 versions follow [Semantic Versioning](https://semver.org/).
 
-## [1.3.0] - 2026-12-12
+## [1.3.0] - 2026-12-13
 
 A fresh look, and downloads that tell you more.
 
