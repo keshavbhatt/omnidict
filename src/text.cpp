@@ -10,6 +10,7 @@
 #include <QClipboard>
 #include <QDesktopServices>
 #include <QDir>
+#include <QEvent>
 #include <QFileInfo>
 #include <QFontInfo>
 #include <QGuiApplication>
@@ -525,6 +526,7 @@ StatusLine::StatusLine(State state, const QString& text, const QString& action, 
     row->addWidget(m_ring, 0, Qt::AlignTop);
     row->addWidget(m_words, 1, Qt::AlignTop);
     connect(m_words, &QLabel::linkActivated, this, &StatusLine::actionTriggered);
+    m_words->installEventFilter(this);
     refresh();
 }
 
@@ -565,8 +567,26 @@ void StatusLine::setMarkShown(bool shown)
     refresh();
 }
 
+bool StatusLine::eventFilter(QObject* watched, QEvent* event)
+{
+    if (watched == m_words && event->type() == QEvent::FontChange) {
+        alignWords();
+    }
+    return QWidget::eventFilter(watched, event);
+}
+
+// In a font with low lines (Windows' own, Segoe UI) the mark is taller than a line of the words,
+// which then start lower, so that the mark stays on the middle of their first line.
+void StatusLine::alignWords()
+{
+    const int spare = m_markShown ? size::icon() - QFontMetrics(m_words->font()).height() : 0;
+    const int lift = std::max(spare, 0) / 2;
+    m_words->setContentsMargins(0, lift, 0, 0);
+}
+
 void StatusLine::refresh()
 {
+    alignWords();
     m_icon->setIcon(m_ownIcon.isEmpty() ? stateIcon(m_state) : m_ownIcon);
     m_icon->setTone(stateTone(m_state));
     m_icon->setVisible(m_markShown && m_state != State::Busy);

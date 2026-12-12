@@ -323,6 +323,25 @@ private Q_SLOTS:
         QVERIFY2(dark, "the link is drawn in the light theme's colour");
     }
 
+    void aStatusLinesMarkStaysOnItsLineInAFontWithLowLines()
+    {
+        QWidget window;
+        auto* column = new QVBoxLayout(&window);
+        auto* line = new StatusLine(State::Success, u"Changes are saved as you make them."_s);
+        column->addWidget(line);
+        column->addStretch();
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        QTest::qWait(50); // the look sets the fonts once more after the first show
+        QFont low = line->words()->font();
+        low.setPixelSize(8);
+        line->words()->setFont(low);
+        QTest::qWait(50);
+        QVERIFY(QFontMetrics(line->words()->font()).height() + 4 < size::icon());
+        const QStringList faults = testing::iconsOffTheFirstLine(&window);
+        QVERIFY2(faults.isEmpty(), qPrintable(faults.join(u'\n')));
+    }
+
     void aStatusLineCanCarryAnIconOfItsOwn()
     {
         StatusLine line(State::Note, u"Saved as you speak, in Music."_s);
