@@ -3,6 +3,8 @@
 ## 0.2.0 (unreleased)
 
 - Enter presses the button that has the focus on a sheet, instead of the main one.
+- The icon of a status line stays on the middle of its first line where the desktop's font has low
+  lines, as on Windows.
 - An app can give the fill of its main buttons itself, for a colour the mood would change, such as
   a red that turns coral in Stage.
 - A choice in a drop-down list can carry the Pro mark.

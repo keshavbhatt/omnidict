@@ -203,8 +203,12 @@ public:
 Q_SIGNALS:
     void actionTriggered();
 
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override;
+
 private:
     void refresh();
+    void alignWords();
 
     State m_state;
     QString m_text;
