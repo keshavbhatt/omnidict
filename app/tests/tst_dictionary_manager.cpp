@@ -141,8 +141,11 @@ private:
             partial = true;
         }
         const QByteArray content = route.body.mid(static_cast<qsizetype>(start));
-        writeBody(socket, route.status != 0 ? route.status : (partial ? 206 : 200), content, partial, start,
-                  route.body.size(), route.splitAt, route.pauseMs);
+        int status = partial ? 206 : 200;
+        if (route.status != 0) {
+            status = route.status;
+        }
+        writeBody(socket, status, content, partial, start, route.body.size(), route.splitAt, route.pauseMs);
     }
 
     static void writeRedirect(QTcpSocket* socket, const QUrl& target)

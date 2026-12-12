@@ -75,9 +75,7 @@ Dictionary content comes from Wiktionary, WordNet, FreeDict, JMdict, CC-CEDICT a
 
 ## What's new in this version
 
-Left blank in Partner Center for the first submission, as it asks. For the next one:
-
-The first version for Windows: offline dictionaries in over 300 languages, an English thesaurus with synonyms and antonyms, and quick lookup with Ctrl+Alt+D from any app.
+A new look for every window, in light and dark. Downloads show how fast they are and how long is left, and one that was stopped can be continued. Settings can be searched, and Size of text and controls makes the whole app larger. Dictionaries can be removed, and Show in folder opens the right folder.
 
 ## Product features (up to 20, each up to 200 characters)
 

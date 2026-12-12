@@ -432,7 +432,7 @@ private Q_SLOTS:
         QStandardPaths::setTestModeEnabled(true);
         QApplication::setQuitOnLastWindowClosed(false);
         QCoreApplication::setApplicationName(u"Omnidict"_s);
-        QCoreApplication::setApplicationVersion(u"1.2.0"_s);
+        QCoreApplication::setApplicationVersion(u"1.3.0"_s);
         ktechpit::CatalogConfig config;
         config.hostAppId = u"omnidict"_s;
         config.refreshDelayMs = 3600 * 1000;

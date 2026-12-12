@@ -135,6 +135,20 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="1.3.0" date="2026-12-12" type="stable">
+      <description>
+        <p>A fresh look, and downloads that tell you more.</p>
+        <ul>
+          <li>A new look for every window, in light and dark</li>
+          <li>Downloads show how much has come, how fast, and how long is left; one that was stopped is offered again with Continue</li>
+          <li>Omnidict asks before it quits during a download</li>
+          <li>Settings has a search field, and Size of text and controls makes the whole app larger, up to 150%</li>
+          <li>Text size in entries is now a percentage, and the size you chose is kept for entries</li>
+          <li>Report a problem puts the details in the report for you, with nothing to paste</li>
+          <li>A download that stopped on a server error keeps what had arrived</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.2.0" date="2026-11-18" type="stable">
       <description>
         <p>Omnidict comes to Windows.</p>

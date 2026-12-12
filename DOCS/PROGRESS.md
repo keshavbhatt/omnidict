@@ -14,6 +14,29 @@ Newest first. One entry per working session.
 | M5 Packaging | done: desktop file, metainfo, snap (built in CI), Flatpak manifest, snap and release workflows, store screenshots (ADR-017); AppImage workflow (ADR-018, owner 2026-09-30), not yet run |
 | M6 Web app | todo |
 
+## 2026-12-12 - 1.3.0 prepared
+
+- Owner: "continue further refinements and once done prepare new release", to publish in the evening.
+- Found with the published dictionaries, which the sample one could not show: in a window wider than
+  the text column every entry was wrapped too wide and cut off at the right (the column was set after
+  the text was wrapped); the lines stood 30 px apart where the mock says 24 (Qt counts a line height
+  from the font's own line); a sense without a part of speech had its number on a line of its own.
+  Fixed; `tst_guards` walks a 1600 by 900 window too and checks that the entry fits its column.
+- GitHub #5 (Windows): a dictionary could not be removed, nor the old version after an update, because
+  its database was open. The lookup service closes first; older versions go once the new one is open;
+  a failure is told. Show in folder opens the Store package's real folder (`services/real_path`). The
+  Windows code is built and tested by CI only: not yet run on Windows.
+- An independent review of the branch found, and these are fixed with tests: Enter on Keep downloading
+  quit the app (ktechpit-style: Enter presses the button with the focus); an error page from the
+  server replaced a part download; quitting during an install used a deleted object; no Back in one
+  column for a word whose dictionary is gone; Download it again stuck after Cancel; a sheet left open
+  over "Open in Omnidict". The tray menu's icons follow the theme again (not seen on a desktop).
+- The result list no longer follows the entry's old text size: the changelog says so.
+- Store pictures: `scripts/store-screenshots.sh` installs its dictionaries through the app and needs no
+  built ones; the Microsoft Store set for 1.3.0 is in `DOCS/private/microsoft-store-images/1.3.0`.
+- The module fix is on the branch `enter-on-focused-button` of the local ktechpit-style repository,
+  made from the version Omnidict has; its `main` has newer work of its own and needs the merge.
+
 ## 2026-12-12 - Design system, second half: the app
 
 - The app is drawn with `ktechpit-style` (ADR-026), on the branch `design-system`, local only. The
